@@ -9,9 +9,9 @@ This repository is designed to replace the older "edit Docker volumes by hand" w
 - Synapse runs as a dedicated service
 - PostgreSQL stores Matrix data
 - Element Web provides the web client
-- Coturn handles STUN/TURN for video and voice calls
-- Nginx Proxy Manager is used for TLS termination and reverse proxying
-- Synapse Admin gives you a browser-based admin UI
+- Coturn handles STUN/TURN for voice and video
+- Nginx Proxy Manager handles TLS and reverse proxying
+- Synapse Admin provides a browser-based admin UI
 
 ## Architecture
 
@@ -31,7 +31,9 @@ Internet
 - Docker Engine
 - Docker Compose v2 (`docker compose`)
 - Public VPS/server with ports 80 and 443 open
-- Valid domain with the following DNS records:
+- Valid domain with DNS records configured
+
+Example DNS:
 
 ```text
 example.com
@@ -40,21 +42,38 @@ web.example.com
 admin.example.com
 ```
 
-## Setup
+## Quick start
 
 1. Clone the repository
 2. Copy `.env.example` to `.env`
-3. Fill in your domain and secrets
-4. Generate Synapse and Coturn config files
-5. Start the stack
+3. Update the values for your domain and secrets
+4. Run the setup script
 
 ```bash
 git clone https://github.com/Fricofresh/matrix-server-setup.git
 cd matrix-server-setup
 cp .env.example .env
-# Edit .env with your real values
-make bootstrap
-make up
+# edit .env
+bash setup.sh bootstrap
+bash setup.sh validate
+bash setup.sh up
+```
+
+## Commands
+
+The project now uses a single bash entrypoint instead of Makefiles:
+
+```bash
+bash setup.sh bootstrap
+bash setup.sh validate
+bash setup.sh check
+bash setup.sh up
+a bash setup.sh down
+bash setup.sh logs
+bash setup.sh ps
+bash setup.sh shell-synapse
+bash setup.sh shell-npm
+bash setup.sh help
 ```
 
 ## Environment variables
@@ -64,8 +83,7 @@ The main variables are defined in `.env`:
 ```dotenv
 DOMAIN=example.com
 SERVER_IP=203.0.113.10
-
-default_timezone=UTC
+DEFAULT_TIMEZONE=UTC
 
 POSTGRES_PASSWORD=change-me
 NPM_DB_PASSWORD=change-me
@@ -88,7 +106,7 @@ SYNAPSE_ADMIN_VERSION=latest
 Synapse listens on the Docker network and is routed through Nginx Proxy Manager.
 
 - Public homeserver URL: `https://matrix.${DOMAIN}`
-- Internal internal address: `http://synapse:8008`
+- Internal address: `http://synapse:8008`
 
 ### Element Web
 
@@ -107,31 +125,7 @@ Synapse listens on the Docker network and is routed through Nginx Proxy Manager.
 ### Nginx Proxy Manager
 
 - Admin UI: `http://SERVER_IP:81`
-- The reverse proxy is managed from the UI, so you configure domains and SSL certificates there.
-
-## Configuration generation
-
-The project generates its runtime configuration from templates before startup so that secrets and the domain are inserted automatically.
-
-```bash
-make bootstrap
-```
-
-This creates/updates:
-
-- `config/generated/homeserver.yaml`
-- `config/generated/turnserver.conf`
-- `config/generated/element-config.json`
-
-## Bootstrap and validation commands
-
-```bash
-make bootstrap
-make validate
-make up
-make logs
-make down
-```
+- Domains and SSL are configured through NPM
 
 ## Create an initial admin user
 
@@ -165,7 +159,7 @@ docker compose down -v
 
 ## Notes
 
-This repository intentionally avoids a backup job. If you want automated backups later, add a separate job with Postgres dumps and NPM volume snapshots.
+The project uses a single bash entrypoint (`./setup.sh`) instead of a Makefile. This keeps setup and maintenance simple and shell-native.
 
 ## License
 
