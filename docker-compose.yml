@@ -1,5 +1,3 @@
-version: "3.9"
-
 services:
   npm:
     image: jc21/nginx-proxy-manager:${NPM_VERSION}
@@ -26,8 +24,7 @@ services:
       interval: 10s
       timeout: 5s
       retries: 10
-    networks:
-      - matrix
+    networks: [matrix]
 
   npm-db:
     image: mariadb:${MARIADB_VERSION}
@@ -37,15 +34,13 @@ services:
       MYSQL_USER: npm
       MYSQL_PASSWORD: ${NPM_DB_PASSWORD}
       MYSQL_ROOT_PASSWORD: ${NPM_DB_ROOT_PASSWORD}
-    volumes:
-      - npm_db_data:/var/lib/mysql
+    volumes: [npm_db_data:/var/lib/mysql]
     healthcheck:
       test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
       interval: 10s
       timeout: 5s
       retries: 10
-    networks:
-      - matrix
+    networks: [matrix]
 
   postgres:
     image: postgres:${POSTGRES_VERSION}
@@ -54,15 +49,13 @@ services:
       POSTGRES_DB: synapse
       POSTGRES_USER: synapse
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
-    volumes:
-      - postgres_data:/var/lib/postgresql/data
+    volumes: [postgres_data:/var/lib/postgresql/data]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U synapse -d synapse"]
       interval: 10s
       timeout: 5s
       retries: 10
-    networks:
-      - matrix
+    networks: [matrix]
 
   synapse:
     image: matrixdotorg/synapse:${SYNAPSE_VERSION}
@@ -71,35 +64,29 @@ services:
       postgres:
         condition: service_healthy
     volumes:
-      - ./config/generated/homeserver.yaml:/data/homeserver.yaml:ro
-      - synapse_data:/data
+      - ./data/synapse:/data
     environment:
       SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
-    ports:
-      - "127.0.0.1:8008:8008"
     healthcheck:
       test: ["CMD-SHELL", "wget -qO- http://127.0.0.1:8008/_matrix/client/versions || exit 1"]
       interval: 15s
       timeout: 10s
       retries: 15
-    networks:
-      - matrix
+    networks: [matrix]
 
   synapse-admin:
     image: ghcr.io/etkecc/synapse-admin:${SYNAPSE_ADMIN_VERSION}
     restart: unless-stopped
     environment:
       SYNAPSE_ADMIN_SERVER_URL: https://matrix.${DOMAIN}
-    networks:
-      - matrix
+    networks: [matrix]
 
   element:
     image: vectorim/element-web:${ELEMENT_VERSION}
     restart: unless-stopped
     volumes:
       - ./config/generated/element-config.json:/app/config.json:ro
-    networks:
-      - matrix
+    networks: [matrix]
 
   coturn:
     image: instrumentisto/coturn:${COTURN_VERSION}
@@ -108,11 +95,6 @@ services:
     volumes:
       - ./config/generated/turnserver.conf:/etc/coturn/turnserver.conf:ro
     command: ["-c", "/etc/coturn/turnserver.conf"]
-    healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 3478 || exit 1"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
 
 networks:
   matrix:
@@ -123,4 +105,3 @@ volumes:
   npm_letsencrypt:
   npm_db_data:
   postgres_data:
-  synapse_data:

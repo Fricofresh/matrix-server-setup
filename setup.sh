@@ -2,40 +2,113 @@
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+ENV_FILE="$ROOT_DIR/.env"
+
+red='\033[0;31m'
+green='\033[0;32m'
+yellow='\033[1;33m'
+cyan='\033[0;36m'
+reset='\033[0m'
+
+info() { printf '%b\n' "${cyan}$*${reset}"; }
+success() { printf '%b\n' "${green}$*${reset}"; }
+warn() { printf '%b\n' "${yellow}$*${reset}"; }
+fail() { printf '%b\n' "${red}$*${reset}" >&2; exit 1; }
 
 usage() {
   cat <<'EOF'
 Usage:
-  ./setup.sh bootstrap
-  ./setup.sh validate
-  ./setup.sh check
-  ./setup.sh up
-  ./setup.sh down
-  ./setup.sh logs
-  ./setup.sh ps
-  ./setup.sh shell-synapse
-  ./setup.sh shell-npm
-  ./setup.sh help
-
-Commands:
-  bootstrap   Generate config files from templates using .env values
-  validate    Check env vars and generated config files
-  check       Validate the docker-compose file syntax
-  up          Start the stack
-  down        Stop the stack
-  logs        Tail logs from all services
-  ps          Show container status
-  shell-synapse    Open a shell in the Synapse container
-  shell-npm        Open a shell in the Nginx Proxy Manager container
-  help        Show this help text
+  ./setup.sh                 Run the guided first-time setup
+  ./setup.sh install         Run guided setup, generate config, validate, and start
+  ./setup.sh init            Create .env interactively with random secrets
+  ./setup.sh bootstrap       Generate runtime config from .env
+  ./setup.sh validate        Validate .env and generated config
+  ./setup.sh check           Validate Docker Compose configuration
+  ./setup.sh up              Start the stack
+  ./setup.sh down            Stop the stack
+  ./setup.sh logs            Tail service logs
+  ./setup.sh ps              Show container status
+  ./setup.sh shell-synapse   Open a shell in Synapse
+  ./setup.sh shell-npm       Open a shell in Nginx Proxy Manager
+  ./setup.sh help            Show this help
 EOF
 }
 
-require_env() {
-  if [ ! -f "$ROOT_DIR/.env" ]; then
-    echo "Missing .env. Copy .env.example to .env and update the values first."
-    exit 1
+require_command() {
+  command -v "$1" >/dev/null 2>&1 || fail "Required command not found: $1"
+}
+
+random_secret() {
+  if command -v openssl >/dev/null 2>&1; then
+    openssl rand -hex 32
+  else
+    od -An -N32 -tx1 /dev/urandom | tr -d ' \n'
   fi
+}
+
+random_password() {
+  random_secret | cut -c1-40
+}
+
+server_ip_default() {
+  if command -v hostname >/dev/null 2>&1; then
+    hostname -I 2>/dev/null | awk '{print $1}'
+  fi
+}
+
+prompt_nonempty() {
+  local label="$1" default_value="${2:-}" value
+  if [ -n "$default_value" ]; then
+    read -r -p "$label [$default_value]: " value
+    value="${value:-$default_value}"
+  else
+    read -r -p "$label: " value
+  fi
+  [ -n "$value" ] || fail "$label cannot be empty"
+  printf '%s' "$value"
+}
+
+init_env() {
+  require_command openssl || true
+  if [ -f "$ENV_FILE" ]; then
+    read -r -p ".env already exists. Replace it with newly generated values? [y/N]: " answer
+    [[ "$answer" =~ ^[Yy]$ ]] || { info "Keeping the existing .env"; return; }
+  fi
+
+  printf '\n%b\n' "${cyan}Matrix Server Setup — guided configuration${reset}"
+  info "Answer the questions below. Passwords and shared secrets are generated locally with a cryptographically secure random source."
+
+  local domain server_ip timezone
+  domain="$(prompt_nonempty 'Base domain (for example example.com)')"
+  server_ip="$(prompt_nonempty 'Public server IP' "$(server_ip_default)")"
+  timezone="$(prompt_nonempty 'Timezone' 'UTC')"
+
+  umask 077
+  cat >"$ENV_FILE" <<EOF
+DOMAIN=$domain
+SERVER_IP=$server_ip
+DEFAULT_TIMEZONE=$timezone
+
+POSTGRES_PASSWORD=$(random_password)
+NPM_DB_PASSWORD=$(random_password)
+NPM_DB_ROOT_PASSWORD=$(random_password)
+TURN_SHARED_SECRET=$(random_secret)
+
+SYNAPSE_VERSION=v1.131.0
+POSTGRES_VERSION=16.4
+ELEMENT_VERSION=v1.11.92
+NPM_VERSION=2.12.3
+MARIADB_VERSION=11.4
+COTURN_VERSION=4.6.2
+SYNAPSE_ADMIN_VERSION=latest
+EOF
+
+  chmod 600 "$ENV_FILE"
+  success "Created $ENV_FILE with generated secrets."
+}
+
+require_env() {
+  [ -f "$ENV_FILE" ] || fail "Missing .env. Run ./setup.sh init first."
 }
 
 bootstrap() {
@@ -48,69 +121,40 @@ validate() {
   "$ROOT_DIR/scripts/validate-config.sh"
 }
 
-check() {
-  "$ROOT_DIR/scripts/check-compose.sh"
+check() { "$ROOT_DIR/scripts/check-compose.sh"; }
+up() { docker compose -f "$ROOT_DIR/docker-compose.yml" up -d; }
+down() { docker compose -f "$ROOT_DIR/docker-compose.yml" down; }
+logs() { docker compose -f "$ROOT_DIR/docker-compose.yml" logs -f; }
+ps() { docker compose -f "$ROOT_DIR/docker-compose.yml" ps; }
+shell_synapse() { docker compose -f "$ROOT_DIR/docker-compose.yml" exec synapse /bin/bash; }
+shell_npm() { docker compose -f "$ROOT_DIR/docker-compose.yml" exec npm /bin/bash; }
+
+install_stack() {
+  require_command docker
+  docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required."
+  init_env
+  bootstrap
+  check
+  validate
+  info "Configuration is ready. Starting the Matrix stack..."
+  up
+  success "Services started. Configure Nginx Proxy Manager at http://your-server-ip:81"
+  warn "Next: create NPM proxy hosts for matrix, web, and admin subdomains, then request Let's Encrypt certificates."
 }
 
-up() {
-  docker compose -f "$ROOT_DIR/docker-compose.yml" up -d
-}
-
-down() {
-  docker compose -f "$ROOT_DIR/docker-compose.yml" down
-}
-
-logs() {
-  docker compose -f "$ROOT_DIR/docker-compose.yml" logs -f
-}
-
-ps() {
-  docker compose -f "$ROOT_DIR/docker-compose.yml" ps
-}
-
-shell_synapse() {
-  docker compose -f "$ROOT_DIR/docker-compose.yml" exec synapse /bin/bash
-}
-
-shell_npm() {
-  docker compose -f "$ROOT_DIR/docker-compose.yml" exec npm /bin/bash
-}
-
-cmd="${1:-help}"
+cmd="${1:-install}"
 case "$cmd" in
-  bootstrap)
-    bootstrap
-    ;;
-  validate)
-    validate
-    ;;
-  check)
-    check
-    ;;
-  up)
-    up
-    ;;
-  down)
-    down
-    ;;
-  logs)
-    logs
-    ;;
-  ps)
-    ps
-    ;;
-  shell-synapse)
-    shell_synapse
-    ;;
-  shell-npm)
-    shell_npm
-    ;;
-  help|-h|--help)
-    usage
-    ;;
-  *)
-    echo "Unknown command: $cmd"
-    usage
-    exit 1
-    ;;
- esac
+  init) init_env ;;
+  install) install_stack ;;
+  bootstrap) bootstrap ;;
+  validate) validate ;;
+  check) check ;;
+  up) up ;;
+  down) down ;;
+  logs) logs ;;
+  ps) ps ;;
+  shell-synapse) shell_synapse ;;
+  shell-npm) shell_npm ;;
+  help|-h|--help) usage ;;
+  *) echo "Unknown command: $cmd" >&2; usage; exit 1 ;;
+esac
