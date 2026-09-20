@@ -1,15 +1,17 @@
 # Matrix Server Setup
 
-A modern Docker-based Matrix deployment with:
+A modern self-hosted Matrix stack built with Docker Compose, PostgreSQL, Element Web, Coturn, Synapse Admin, and Nginx Proxy Manager.
 
-- Synapse homeserver
-- PostgreSQL database
-- Element Web client
-- Nginx Proxy Manager for TLS and reverse proxying
-- Coturn for WebRTC voice/video
-- Synapse Admin UI
+## Overview
 
-This repository replaces the older manual volume-editing approach with a cleaner, more maintainable setup based on Docker Compose, mounted config files, and environment variables.
+This repository is designed to replace the older "edit Docker volumes by hand" workflow with a cleaner, repeatable deployment model:
+
+- Synapse runs as a dedicated service
+- PostgreSQL stores Matrix data
+- Element Web provides the web client
+- Coturn handles STUN/TURN for video and voice calls
+- Nginx Proxy Manager is used for TLS termination and reverse proxying
+- Synapse Admin gives you a browser-based admin UI
 
 ## Architecture
 
@@ -19,19 +21,17 @@ Internet
   │   ├── matrix.example.com -> Synapse:8008
   │   ├── web.example.com -> Element Web:80
   │   ├── admin.example.com -> Synapse Admin:80
-  │   └── /.well-known/matrix/* -> NPM static config
+  │   └── /.well-known/matrix/* -> NPM static routing
   │
-  └── 3478/5349/UDP -> Coturn
+  └── 3478/5349 + UDP relay range -> Coturn
 ```
 
 ## Requirements
 
 - Docker Engine
 - Docker Compose v2 (`docker compose`)
-- A public server or VPS with ports 80 and 443 open
-- A valid domain with DNS records configured
-
-Example DNS:
+- Public VPS/server with ports 80 and 443 open
+- Valid domain with the following DNS records:
 
 ```text
 example.com
@@ -40,43 +40,55 @@ web.example.com
 admin.example.com
 ```
 
-## Quick start
+## Setup
 
-1. Clone the repo
+1. Clone the repository
 2. Copy `.env.example` to `.env`
-3. Update the values for your domain and secrets
-4. Start the stack
+3. Fill in your domain and secrets
+4. Generate Synapse and Coturn config files
+5. Start the stack
 
 ```bash
 git clone https://github.com/Fricofresh/matrix-server-setup.git
 cd matrix-server-setup
 cp .env.example .env
-# edit .env
-
-docker compose up -d
+# Edit .env with your real values
+make bootstrap
+make up
 ```
 
 ## Environment variables
 
-The following variables are expected in `.env`:
+The main variables are defined in `.env`:
 
 ```dotenv
 DOMAIN=example.com
 SERVER_IP=203.0.113.10
+
+default_timezone=UTC
+
 POSTGRES_PASSWORD=change-me
 NPM_DB_PASSWORD=change-me
 NPM_DB_ROOT_PASSWORD=change-me
 TURN_SHARED_SECRET=change-me
+
+SYNAPSE_VERSION=v1.131.0
+POSTGRES_VERSION=16.4
+ELEMENT_VERSION=v1.11.92
+NPM_VERSION=2.12.3
+MARIADB_VERSION=11.4
+COTURN_VERSION=4.6.2
+SYNAPSE_ADMIN_VERSION=latest
 ```
 
 ## Services
 
 ### Synapse
 
-Synapse runs on the Docker network and is exposed only through the proxy manager.
+Synapse listens on the Docker network and is routed through Nginx Proxy Manager.
 
 - Public homeserver URL: `https://matrix.${DOMAIN}`
-- Internal listener: `http://synapse:8008`
+- Internal internal address: `http://synapse:8008`
 
 ### Element Web
 
@@ -88,54 +100,73 @@ Synapse runs on the Docker network and is exposed only through the proxy manager
 
 ### Coturn
 
-- STUN/TURN port: `3478`
+- STUN/TURN: `3478`
 - TLS TURN: `5349`
-- Relay range: `49160-49200`
+- Relay port range: `49160-49200`
 
 ### Nginx Proxy Manager
 
-- Admin UI: `http://<server-ip>:81`
-- Proxy hosts and Let's Encrypt are configured from the NPM UI
+- Admin UI: `http://SERVER_IP:81`
+- The reverse proxy is managed from the UI, so you configure domains and SSL certificates there.
 
-## Create a Matrix admin user
+## Configuration generation
 
-After startup, create a user and then promote it if needed:
+The project generates its runtime configuration from templates before startup so that secrets and the domain are inserted automatically.
+
+```bash
+make bootstrap
+```
+
+This creates/updates:
+
+- `config/generated/homeserver.yaml`
+- `config/generated/turnserver.conf`
+- `config/generated/element-config.json`
+
+## Bootstrap and validation commands
+
+```bash
+make bootstrap
+make validate
+make up
+make logs
+make down
+```
+
+## Create an initial admin user
+
+After the stack is running, create a Matrix account:
 
 ```bash
 docker compose exec synapse register_new_matrix_user -c /data/homeserver.yaml http://localhost:8008
 ```
 
-Then open the Synapse Admin UI and sign in with the user you created, or promote the account via the Synapse admin API.
+Then promote the user through the Synapse Admin UI or the admin API as needed.
 
-## Useful commands
+## Useful Docker commands
 
 ```bash
 docker compose up -d
-
 docker compose logs -f synapse
 docker compose logs -f npm
-
+docker compose ps
 docker compose down
 docker compose down -v
 ```
 
-## Security notes
+## Security checklist
 
-- Use strong passwords and random secrets
-- Avoid exposing the admin UI to the public without access restrictions
-- Keep the docker network internal and route traffic through NPM only
-- Do not use `latest` tags in production if you want deterministic upgrades
+- Use a real domain and valid DNS entries
+- Keep the NPM admin UI restricted to trusted IPs
+- Use strong random secrets in `.env`
+- Do not expose your homeserver directly without reverse proxying
+- Prefer access lists and IP restrictions for the admin panel
+- Keep Docker and images up to date
 
-## Next improvements
+## Notes
 
-This repo is intentionally a clean starting point. Follow-on improvements may include:
-
-- automatic secret generation
-- backup scripts for Postgres and NPM data
-- health checks and restart policies
-- optional SSO and OIDC integration
-- GitHub Actions CI validation
+This repository intentionally avoids a backup job. If you want automated backups later, add a separate job with Postgres dumps and NPM volume snapshots.
 
 ## License
 
-This project is provided as-is for self-hosting and local deployment experiments.
+This project is provided as-is for self-hosted Matrix deployments.

@@ -1,0 +1,38 @@
+server_name: "${DOMAIN}"
+public_baseurl: "https://matrix.${DOMAIN}/"
+
+pid_file: "/data/homeserver.pid"
+
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: true
+    resources:
+      - names: [client, federation]
+        compress: false
+
+database:
+  name: psycopg2
+  args:
+    user: synapse
+    password: "${POSTGRES_PASSWORD}"
+    database: synapse
+    host: postgres
+    port: 5432
+    sslmode: disable
+
+log_config: "/data/localhost.log.config"
+media_store_path: "/data/media_store"
+uploads_path: "/data/uploads"
+
+enable_registration: true
+enable_registration_without_verification: true
+
+turn_uris:
+  - "turn:matrix.${DOMAIN}:3478?transport=udp"
+  - "turn:matrix.${DOMAIN}:3478?transport=tcp"
+  - "turns:matrix.${DOMAIN}:5349?transport=tcp"
+turn_shared_secret: "${TURN_SHARED_SECRET}"
+turn_user_lifetime: 86400000
+turn_allow_guests: false

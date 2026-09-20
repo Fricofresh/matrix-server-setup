@@ -4,15 +4,12 @@
 .env.*
 !.env.example
 
-docker-compose.override.yml
+# generated runtime config
+config/generated/
+
+# docker and system noise
 *.log
 *.pid
-
-# Docker generated data
-volumes/
-data/
-
-# OS/editor files
 .DS_Store
 Thumbs.db
 .vscode/
