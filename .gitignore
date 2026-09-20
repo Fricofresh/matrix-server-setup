@@ -1,0 +1,19 @@
+# .gitignore
+
+.env
+.env.*
+!.env.example
+
+docker-compose.override.yml
+*.log
+*.pid
+
+# Docker generated data
+volumes/
+data/
+
+# OS/editor files
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/

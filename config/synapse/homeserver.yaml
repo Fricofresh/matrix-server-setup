@@ -1,0 +1,52 @@
+# This file is intentionally documented as a sample for the first deployment.
+# Update values such as the server_name and database credentials before starting Synapse.
+# The file is mounted at /data/homeserver.yaml inside the Synapse container.
+
+server_name: "example.com"
+public_baseurl: "https://matrix.example.com/"
+
+pid_file: "/data/homeserver.pid"
+
+listeners:
+  - port: 8008
+    tls: false
+    type: http
+    x_forwarded: true
+    resources:
+      - names: [client, federation]
+        compress: false
+
+database:
+  name: psycopg2
+  args:
+    user: synapse
+    password: "${POSTGRES_PASSWORD}"
+    database: synapse
+    host: postgres
+    port: 5432
+    sslmode: disable
+
+log_config: "/data/localhost.log.config"
+media_store_path: "/data/media_store"
+uploads_path: "/data/uploads"
+
+# Set this to false if you want to manage registration manually.
+enable_registration: true
+enable_registration_without_verification: true
+
+# Admin/API settings
+# The admin API is available by default for trusted local clients.
+# Use a reverse proxy (NPM) to front the admin API if required.
+
+# TURN configuration for WebRTC voice/video
+turn_uris:
+  - "turn:matrix.example.com:3478?transport=udp"
+  - "turn:matrix.example.com:3478?transport=tcp"
+  - "turns:matrix.example.com:5349?transport=tcp"
+turn_shared_secret: "${TURN_SHARED_SECRET}"
+turn_user_lifetime: 86400000
+turn_allow_guests: false
+
+# Use this if you want to serve federated access properly.
+# For most setups, the standard defaults are okay.
+# federation_verify_certificates: true

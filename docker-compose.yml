@@ -1,0 +1,109 @@
+version: "3.9"
+
+services:
+  npm:
+    image: jc21/nginx-proxy-manager:${NPM_VERSION}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      - "81:81"
+    environment:
+      DB_MYSQL_HOST: npm-db
+      DB_MYSQL_PORT: 3306
+      DB_MYSQL_USER: npm
+      DB_MYSQL_PASSWORD: ${NPM_DB_PASSWORD}
+      DB_MYSQL_NAME: npm
+      DISABLE_IPV6: "true"
+    volumes:
+      - npm_data:/data
+      - npm_letsencrypt:/etc/letsencrypt
+    depends_on:
+      npm-db:
+        condition: service_healthy
+    networks:
+      - matrix
+
+  npm-db:
+    image: mariadb:${MARIADB_VERSION}
+    restart: unless-stopped
+    environment:
+      MYSQL_DATABASE: npm
+      MYSQL_USER: npm
+      MYSQL_PASSWORD: ${NPM_DB_PASSWORD}
+      MYSQL_ROOT_PASSWORD: ${NPM_DB_ROOT_PASSWORD}
+    volumes:
+      - npm_db_data:/var/lib/mysql
+    healthcheck:
+      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - matrix
+
+  postgres:
+    image: postgres:${POSTGRES_VERSION}
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: synapse
+      POSTGRES_USER: synapse
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U synapse -d synapse"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    networks:
+      - matrix
+
+  synapse:
+    image: matrixdotorg/synapse:${SYNAPSE_VERSION}
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    volumes:
+      - ./config/synapse:/data:rw
+    environment:
+      SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
+    ports:
+      - "127.0.0.1:8008:8008"
+    networks:
+      - matrix
+
+  synapse-admin:
+    image: ghcr.io/etkecc/synapse-admin:${SYNAPSE_ADMIN_VERSION}
+    restart: unless-stopped
+    environment:
+      SYNAPSE_ADMIN_SERVER_URL: https://matrix.${DOMAIN}
+    networks:
+      - matrix
+
+  element:
+    image: vectorim/element-web:${ELEMENT_VERSION}
+    restart: unless-stopped
+    volumes:
+      - ./config/element/config.json:/app/config.json:ro
+    networks:
+      - matrix
+
+  coturn:
+    image: instrumentisto/coturn:${COTURN_VERSION}
+    restart: unless-stopped
+    network_mode: host
+    volumes:
+      - ./config/coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+
+networks:
+  matrix:
+    driver: bridge
+
+volumes:
+  npm_data:
+  npm_letsencrypt:
+  npm_db_data:
+  postgres_data:
