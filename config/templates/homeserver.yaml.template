@@ -33,6 +33,7 @@ turn_uris:
   - "turn:matrix.${DOMAIN}:3478?transport=udp"
   - "turn:matrix.${DOMAIN}:3478?transport=tcp"
   - "turns:matrix.${DOMAIN}:5349?transport=tcp"
+  - "turns:matrix.${DOMAIN}:5349?transport=udp"
 turn_shared_secret: "${TURN_SHARED_SECRET}"
 turn_user_lifetime: 86400000
 turn_allow_guests: false

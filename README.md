@@ -53,12 +53,18 @@ Nginx Proxy Manager is available on port `81`. Configure proxy hosts for Synapse
 
 ```bash
 ./setup.sh install
+./setup.sh bootstrap
+./setup.sh validate
+./setup.sh check
+./setup.sh up
+./setup.sh down
 ./setup.sh logs
 ./setup.sh ps
-./setup.sh down
 ./setup.sh shell-synapse
 ./setup.sh shell-npm
+./setup.sh adduser
 ./setup.sh help
+./setup.sh help-synapse
 ```
 
 ## Create a Matrix admin user
@@ -66,7 +72,7 @@ Nginx Proxy Manager is available on port `81`. Configure proxy hosts for Synapse
 After startup:
 
 ```bash
-docker compose exec synapse register_new_matrix_user -c /data/homeserver.yaml http://localhost:8008
+bash setup.sh adduser
 ```
 
 Promote the account through Synapse Admin after the Matrix proxy host is available.
