@@ -1,4 +1,6 @@
 #!/usr/bin/env bash
+# Generated with AI
+
 set -Eeuo pipefail
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
@@ -10,6 +12,8 @@ if [ ! -f "$ENV_FILE" ]; then
   echo "Missing .env file. Copy .env.example to .env and update the values first."
   exit 1
 fi
+
+"$ROOT_DIR/scripts/ensure-env.sh" "$ENV_FILE"
 
 set -a
 source "$ENV_FILE"
