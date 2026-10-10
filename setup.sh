@@ -1,6 +1,10 @@
 #!/usr/bin/env bash
 set -Eeuo pipefail
 
+if [[ "${EUID}" -ne 0 ]]; then
+  exec sudo -- "$BASH" "$0" "$@"
+fi
+
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="$ROOT_DIR/.env"
 
@@ -30,7 +34,9 @@ Usage:
   ./setup.sh ps              Show container status
   ./setup.sh shell-synapse   Open a shell in Synapse
   ./setup.sh shell-npm       Open a shell in Nginx Proxy Manager
+  ./setup.sh adduser         Create a Matrix user in Synapse
   ./setup.sh help            Show this help
+  ./setup.sh help-synapse    Show Synapse command help
 EOF
 }
 
@@ -129,6 +135,16 @@ ps() { docker compose -f "$ROOT_DIR/docker-compose.yml" ps; }
 shell_synapse() { docker compose -f "$ROOT_DIR/docker-compose.yml" exec synapse /bin/bash; }
 shell_npm() { docker compose -f "$ROOT_DIR/docker-compose.yml" exec npm /bin/bash; }
 
+help_synapse() {
+  docker compose -f "$ROOT_DIR/docker-compose.yml" exec synapse \
+    python -m synapse.app.homeserver --help
+}
+
+add_user() {
+  docker compose -f "$ROOT_DIR/docker-compose.yml" exec synapse \
+    register_new_matrix_user -c /data/homeserver.yaml http://localhost:8008
+}
+
 install_stack() {
   require_command docker
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required."
@@ -155,6 +171,8 @@ case "$cmd" in
   ps) ps ;;
   shell-synapse) shell_synapse ;;
   shell-npm) shell_npm ;;
+  adduser) add_user ;;
+  help-synapse) help_synapse ;;
   help|-h|--help) usage ;;
   *) echo "Unknown command: $cmd" >&2; usage; exit 1 ;;
 esac
