@@ -38,26 +38,7 @@ services:
     logging: *default-logging
     networks:
       - matrix
-
-  npm-db:
-    image: mariadb:${MARIADB_VERSION}
-    restart: unless-stopped
-    environment:
-      TZ: ${DEFAULT_TIMEZONE}
-      MYSQL_DATABASE: npm
-      MYSQL_USER: npm
-      MYSQL_PASSWORD: ${NPM_DB_PASSWORD}
-      MYSQL_ROOT_PASSWORD: ${NPM_DB_ROOT_PASSWORD}
-    volumes:
-      - npm_db_data:/var/lib/mysql
-    healthcheck:
-      test: ["CMD-SHELL", "mysqladmin ping -h localhost -uroot -p$${MYSQL_ROOT_PASSWORD} --silent"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    logging: *default-logging
-    networks:
-      - matrix
+    profiles: ["npm"]
 
   postgres:
     image: postgres:${POSTGRES_VERSION}
@@ -108,7 +89,11 @@ services:
     ports:
       - "127.0.0.1:8008:8008"
     healthcheck:
-      test: ["CMD-SHELL", "curl -fSs http://127.0.0.1:8008/health >/dev/null || exit 1"]
+      test:
+        [
+          "CMD-SHELL",
+          "curl -fSs http://127.0.0.1:8008/health >/dev/null || exit 1",
+        ]
       interval: 15s
       timeout: 10s
       retries: 15

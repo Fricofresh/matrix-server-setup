@@ -35,6 +35,11 @@ case "${COTURN_ENABLED:-false}" in
   *) COTURN_ENABLED="false" ;;
 esac
 
+case "${NPM_ENABLED:-false}" in
+  [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) NPM_ENABLED="true" ;;
+  *) NPM_ENABLED="false" ;;
+esac
+
 RENDER_KEYS=(
   DOMAIN
   SERVER_IP
@@ -146,8 +151,14 @@ else
 fi
 render_template "$TEMPLATE_DIR/element-config.json.template" "$OUT_DIR/element-config.json"
 render_template "$TEMPLATE_DIR/ketesa-config.json.template" "$OUT_DIR/ketesa-config.json"
-render_template "$TEMPLATE_DIR/well-known-server.json.template" "$WELLKNOWN_DIR/server"
-render_template "$TEMPLATE_DIR/well-known-client.json.template" "$WELLKNOWN_DIR/client"
+# Nginx Proxy Manager doesn't need well-known files, but we keep the conditional logic for consistency with other components
+if [[ "$NPM_ENABLED" == "true" ]]; then
+  # No specific config files needed - NPM is handled through docker-compose profiles and reverse proxy configuration  
+  true
+else
+  # Drop any potential stale configs from previous enabled run.
+  rm -f "$WELLKNOWN_DIR/server" "$WELLKNOWN_DIR/client"
+fi
 
 generate_signing_key "$OUT_DIR/signing.key"
 
@@ -160,14 +171,24 @@ secret_files=(
 if [[ "$COTURN_ENABLED" == "true" ]]; then
   secret_files+=("$OUT_DIR/turnserver.conf")
 fi
+
+# Only include NPM config files when enabled
+if [[ "$NPM_ENABLED" == "true" ]]; then
+  secret_files+=("$WELLKNOWN_DIR/server" "$WELLKNOWN_DIR/client")
+fi
+
 chmod 600 "${secret_files[@]}"
 
 # Public files: safe to serve and readable by the containers.
 chmod 644 \
   "$OUT_DIR/element-config.json" \
-  "$OUT_DIR/ketesa-config.json" \
-  "$WELLKNOWN_DIR/server" \
-  "$WELLKNOWN_DIR/client"
+  "$OUT_DIR/ketesa-config.json"
+  
+if [[ "$NPM_ENABLED" == "true" ]]; then
+  chmod 644 \
+    "$WELLKNOWN_DIR/server" \
+    "$WELLKNOWN_DIR/client"
+fi
 
 set_synapse_owner \
   "$OUT_DIR/homeserver.yaml" \

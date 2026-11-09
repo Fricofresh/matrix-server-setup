@@ -9,10 +9,15 @@ if [[ ! -f "$ROOT_DIR/.env" ]]; then
 fi
 
 coturn_value="$(sed -n 's/^COTURN_ENABLED=//p' "$ROOT_DIR/.env" | tail -n 1 | tr -d '"'"'"'[:space:]' | tr '[:upper:]' '[:lower:]')"
+npm_value="$(sed -n 's/^NPM_ENABLED=//p' "$ROOT_DIR/.env" | tail -n 1 | tr -d '"'"'"'[:space:]' | tr '[:upper:]' '[:lower:]')"
 
 profile_args=()
 case "$coturn_value" in
   true | yes | on | 1) profile_args+=(--profile coturn) ;;
+esac
+
+case "$npm_value" in
+  true | yes | on | 1) profile_args+=(--profile npm) ;;
 esac
 
 echo "Checking Docker Compose configuration..."

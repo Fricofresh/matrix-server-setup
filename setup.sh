@@ -130,12 +130,22 @@ init_env() {
     [yY] | [yY][eE][sS]) coturn_enabled="true" ;;
   esac
 
+  npm_enabled="false"
+  answer=""
+  if [[ -t 0 ]]; then
+    read -r -p "Enable Nginx Proxy Manager? [y/N]: " answer || true
+  fi
+  case "$answer" in
+    [yY] | [yY][eE][sS]) npm_enabled="true" ;;
+  esac
+
   umask 077
   cat >"$ENV_FILE" <<EOF
 DOMAIN=$domain
 SERVER_IP=$server_ip
 DEFAULT_TIMEZONE=$timezone
 COTURN_ENABLED=$coturn_enabled
+NPM_ENABLED=$npm_enabled
 
 POSTGRES_PASSWORD=$(random_password)
 NPM_DB_PASSWORD=$(random_password)
@@ -175,6 +185,18 @@ coturn_enabled() {
   esac
 }
 
+npm_enabled() {
+  local value=""
+
+  [ -f "$ENV_FILE" ] || return 1
+  value="$(sed -n 's/^NPM_ENABLED=//p' "$ENV_FILE" | tail -n 1 | tr -d '"'"'"'[:space:]' | tr '[:upper:]' '[:lower:]')"
+
+  case "$value" in
+    true | yes | on | 1) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 compose() {
   local args=(
     docker compose
@@ -186,15 +208,29 @@ compose() {
     args+=(--profile coturn)
   fi
 
+  if npm_enabled; then
+    args+=(--profile npm)
+  fi
+
   "${args[@]}" "$@"
 }
 
-compose_with_coturn() {
-  docker compose \
-    --project-directory "$ROOT_DIR" \
-    -f "$ROOT_DIR/docker-compose.yml" \
-    --profile coturn \
-    "$@"
+compose() {
+  local args=(
+    docker compose
+    --project-directory "$ROOT_DIR"
+    -f "$ROOT_DIR/docker-compose.yml"
+  )
+
+  if coturn_enabled; then
+    args+=(--profile coturn)
+  fi
+
+  if npm_enabled; then
+    args+=(--profile npm)
+  fi
+
+  "${args[@]}" "$@"
 }
 
 bootstrap() {
