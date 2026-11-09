@@ -82,9 +82,9 @@ services:
       TZ: ${DEFAULT_TIMEZONE}
       SYNAPSE_CONFIG_PATH: /data/homeserver.yaml
     volumes:
-      - ./config/generated/homeserver.yaml:/data/homeserver.yaml:ro
-      - ./config/generated/log.config:/data/log.config:ro
-      - ./config/generated/signing.key:/data/signing.key:ro
+      - ./synapse-data/homeserver.yaml:/data/homeserver.yaml:ro
+      - ./synapse-data/log.config:/data/log.config:ro
+      - ./synapse-data/signing.key:/data/signing.key:ro
       - ./synapse-data/:/data
     ports:
       - "127.0.0.1:8008:8008"
