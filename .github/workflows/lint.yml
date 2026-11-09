@@ -1,0 +1,27 @@
+name: lint
+
+on:
+  push:
+  pull_request:
+
+jobs:
+  shellcheck:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Bash syntax check
+        run: |
+          for file in setup.sh scripts/*.sh; do
+            bash -n "$file"
+          done
+
+      - name: ShellCheck
+        uses: ludeeus/action-shellcheck@2.0.0
+        with:
+          scandir: .
+          check_together: "yes"
+
+      - name: Validate Compose YAML
+        run: |
+          python3 -c 'import yaml; yaml.safe_load(open("docker-compose.yml", encoding="utf-8"))'
