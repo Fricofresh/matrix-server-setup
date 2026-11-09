@@ -13,6 +13,7 @@ fail() {
 [[ -f "$ENV_FILE" ]] || fail "missing .env. Run ./setup.sh bootstrap first."
 
 set -a
+# shellcheck source=/dev/null
 source "$ENV_FILE"
 set +a
 

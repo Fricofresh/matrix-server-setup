@@ -22,6 +22,7 @@ fi
 chmod 600 "$ENV_FILE"
 
 set -a
+# shellcheck source=/dev/null
 source "$ENV_FILE"
 set +a
 
