@@ -8,12 +8,12 @@ external-ip=${SERVER_IP}
 
 # TLS is terminated by the reverse proxy in this stack. Coturn only serves
 # plain TURN/STUN; enable cert/pkey (and turns: URIs) if you need TURN over TLS.
+# DTLS is opt-in in Coturn 4.18+, so there is no no-dtls option anymore.
 no-tls
-no-dtls
 
-# Do not expose the telnet CLI or relay to loopback/multicast peers.
+# Do not expose the telnet CLI or relay to multicast peers. Relay to loopback
+# peers is already disabled by default in Coturn.
 no-cli
-no-loopback-peers
 no-multicast-peers
 
 fingerprint

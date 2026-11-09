@@ -143,7 +143,7 @@ services:
       - matrix
 
   coturn:
-    image: instrumentisto/coturn:${COTURN_VERSION}
+    image: coturn/coturn:${COTURN_VERSION}
     restart: unless-stopped
     environment:
       TZ: ${DEFAULT_TIMEZONE}
@@ -155,7 +155,8 @@ services:
       - ./config/generated/turnserver.conf:/etc/coturn/turnserver.conf:ro
     command: ["-c", "/etc/coturn/turnserver.conf"]
     healthcheck:
-      test: ["CMD-SHELL", "nc -z 127.0.0.1 3478 || exit 1"]
+      # The official image has no nc/netcat, so use bash's /dev/tcp support.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/3478'"]
       interval: 15s
       timeout: 5s
       retries: 10

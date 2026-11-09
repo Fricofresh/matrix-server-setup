@@ -245,8 +245,8 @@ The NPM admin UI port (`81`) is commented out in `docker-compose.yml` by default
 
 - STUN/TURN: `3478` TCP and UDP
 - Relay port range: `49160-49200/UDP`
-- TLS is disabled in this stack (`no-tls`/`no-dtls`) because no certificate is mounted. If you need `turns:`, mount a certificate/key into Coturn, remove those options, and re-add the `turns:` URIs in `config/templates/homeserver.yaml.template`.
-- The telnet CLI and loopback/multicast peers are disabled.
+- TLS is disabled in this stack (`no-tls`) because no certificate is mounted. DTLS is opt-in in Coturn 4.18 and later. If you need `turns:`, mount a certificate/key into Coturn, remove `no-tls`, and re-add the `turns:` URIs in `config/templates/homeserver.yaml.template`.
+- The telnet CLI and multicast peers are disabled; relay to loopback peers is disabled by default.
 
 ### Nginx Proxy Manager
 

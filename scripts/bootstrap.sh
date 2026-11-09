@@ -105,6 +105,13 @@ set_synapse_owner() {
   fi
 }
 
+# The official Coturn image runs as nobody:nogroup (65534:65534).
+set_coturn_owner() {
+  if [[ "${EUID}" -eq 0 ]]; then
+    chown 65534:65534 "$@"
+  fi
+}
+
 render_template "$TEMPLATE_DIR/homeserver.yaml.template" "$OUT_DIR/homeserver.yaml"
 render_template "$TEMPLATE_DIR/log.config.template" "$OUT_DIR/log.config"
 render_template "$TEMPLATE_DIR/turnserver.conf.template" "$OUT_DIR/turnserver.conf"
@@ -134,8 +141,10 @@ set_synapse_owner \
   "$OUT_DIR/log.config" \
   "$OUT_DIR/signing.key"
 
+set_coturn_owner "$OUT_DIR/turnserver.conf"
+
 if [[ "${EUID}" -ne 0 ]]; then
-  echo "Warning: run as root so the Synapse config can be owned by UID 991." >&2
+  echo "Warning: run as root so the Synapse and Coturn configs can be owned by their container users." >&2
 fi
 
 echo "Generated config files in $OUT_DIR"
