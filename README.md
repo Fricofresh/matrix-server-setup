@@ -1,12 +1,14 @@
 # Matrix Server Setup
 
-The repository includes a guided first-run installer. It asks for the base domain, public server IP, and timezone, generates strong random passwords and TURN secrets locally, renders the service configuration, validates it, and starts Docker Compose.
+A self-hosted Matrix stack built with Docker Compose: Synapse, PostgreSQL, Element Web, Coturn, Ketesa (the successor to Synapse Admin), and Nginx Proxy Manager.
+
+The repository also includes a guided first-run installer. It asks for the base domain, public server IP, and timezone, generates strong random passwords and TURN secrets locally, renders the service configuration, validates it, and starts Docker Compose.
 
 ## Guided installation
 
 ```bash
 chmod +x setup.sh
-a ./setup.sh
+./setup.sh
 ```
 
 The installer will:
@@ -36,43 +38,259 @@ To rerun individual steps:
 
 The script does not create automated backups. Protect the generated `.env` and Docker volumes yourself.
 
-## DNS and Nginx Proxy Manager
+## Overview
 
-Create DNS records for the base domain and these hostnames before requesting certificates:
+This repository replaces the older "edit Docker volumes by hand" workflow with a repeatable deployment model:
+
+- Synapse runs as a dedicated service with a generated, version-controlled config
+- PostgreSQL stores Matrix data
+- Element Web provides the web client
+- Coturn handles STUN/TURN for voice and video
+- Nginx Proxy Manager handles TLS and reverse proxying
+- Ketesa provides a browser-based admin UI
+- A small static service serves the federation `/.well-known` files
+
+## Architecture
 
 ```text
-example.com
-matrix.example.com
-web.example.com
-admin.example.com
+Internet
+  ├── 80/443 -> Nginx Proxy Manager
+  │   ├── DOMAIN             -> well-known:80        (/.well-known/matrix/*)
+  │   ├── matrix.DOMAIN      -> synapse:8008
+  │   ├── web.DOMAIN         -> element:80
+  │   └── admin.DOMAIN       -> ketesa:8080
+  │
+  └── 3478 TCP/UDP + UDP 49160-49200 -> Coturn
 ```
 
-Nginx Proxy Manager is available on port `81`. Configure proxy hosts for Synapse (`synapse:8008`), Element (`element:80`), and Synapse Admin (the port exposed by the selected image), then request Let's Encrypt certificates. Add Matrix `.well-known` responses on the base-domain proxy host.
+The homeserver is `matrix.DOMAIN`, while the Matrix `server_name` is `DOMAIN`. Federation discovery uses the well-known files served at `https://DOMAIN/.well-known/matrix/server` and `https://DOMAIN/.well-known/matrix/client`.
+
+## Requirements
+
+- Docker Engine
+- Docker Compose v2 (`docker compose`)
+- A public VPS/server with ports 80, 443, 3478 (TCP/UDP), and 49160-49200/UDP open
+- A valid domain with DNS records configured
+- `python3` and either `openssl` or `python3` available on the host
+- Root access (the scripts use `sudo`; the deploying user does not need to be in the `docker` group)
+
+Example DNS:
+
+```text
+DOMAIN
+matrix.DOMAIN
+web.DOMAIN
+admin.DOMAIN
+```
+
+## Quick start
+
+1. Clone the repository.
+2. Optionally copy `.env.example` to `.env` and set `DOMAIN` and `SERVER_IP` (bootstrap creates `.env` automatically if it is missing).
+3. Run the guided setup:
+
+```bash
+git clone https://github.com/Fricofresh/matrix-server-setup.git
+cd matrix-server-setup
+./setup.sh
+```
+
+Or run the steps individually:
+
+```bash
+./setup.sh bootstrap
+# edit .env if needed, then:
+./setup.sh up
+```
+
+`bootstrap` prompts for missing values and generates random secrets. It also generates the Synapse signing key, log config, and the federation well-known files. `up` runs `bootstrap`, validates the result, and starts the stack.
 
 ## Commands
 
 ```bash
-./setup.sh install
-./setup.sh bootstrap
-./setup.sh validate
-./setup.sh check
-./setup.sh up
-./setup.sh down
-./setup.sh logs
-./setup.sh ps
-./setup.sh shell-synapse
-./setup.sh shell-npm
-./setup.sh adduser
-./setup.sh help
-./setup.sh help-synapse
+./setup.sh install         # guided setup, generate config, validate, and start
+./setup.sh init            # create .env interactively with random secrets
+./setup.sh bootstrap       # generate .env and config/generated/*
+./setup.sh validate        # validate env vars and generated config
+./setup.sh check           # validate docker-compose.yml
+./setup.sh up              # bootstrap + validate + start
+./setup.sh down            # stop the stack
+./setup.sh logs            # tail logs from all services
+./setup.sh ps              # show container status
+./setup.sh shell-synapse   # shell in the Synapse container
+./setup.sh shell-npm       # shell in the Nginx Proxy Manager container
+./setup.sh adduser         # create a Matrix user (asks about admin)
+./setup.sh help            # show this help text
+./setup.sh help-synapse    # show Synapse command help
 ```
 
-## Create a Matrix admin user
+## Environment variables
 
-After startup:
+The main variables are defined in `.env`:
+
+```dotenv
+DOMAIN=example.com
+SERVER_IP=203.0.113.10
+DEFAULT_TIMEZONE=UTC
+
+POSTGRES_PASSWORD=change-me
+NPM_DB_PASSWORD=change-me
+NPM_DB_ROOT_PASSWORD=change-me
+TURN_SHARED_SECRET=change-me
+SYNAPSE_MACAROON_SECRET=change-me
+SYNAPSE_FORM_SECRET=change-me
+SYNAPSE_REGISTRATION_SECRET=change-me
+
+SYNAPSE_VERSION=latest
+POSTGRES_VERSION=latest
+ELEMENT_VERSION=latest
+NPM_VERSION=latest
+MARIADB_VERSION=latest
+COTURN_VERSION=latest
+KETESA_VERSION=latest
+NGINX_VERSION=alpine
+```
+
+`change-me` values are replaced with random secrets by `bootstrap`. `.env` is written with mode `600`.
+
+> **Tip:** pin the image versions after the first successful deployment. `latest` is convenient for setup but a major PostgreSQL or MariaDB upgrade can make the data directory incompatible.
+
+## Nginx Proxy Manager configuration
+
+Create these proxy hosts in the NPM UI. TLS is managed by NPM (request a certificate for each host).
+
+| Source host | Forward to | Notes |
+| --- | --- | --- |
+| `DOMAIN` | `well-known:80` | Serves `/.well-known/matrix/server` and `/.well-known/matrix/client` |
+| `matrix.DOMAIN` | `synapse:8008` | Enable **Websockets Support**; set `client_max_body_size 0;` in Advanced |
+| `web.DOMAIN` | `element:80` | Element Web |
+| `admin.DOMAIN` | `ketesa:8080` | Ketesa admin UI |
+
+For Synapse, add this to the proxy host's **Advanced** tab so large media uploads work:
+
+```nginx
+client_max_body_size 0;
+```
+
+### NPM admin UI (optional)
+
+The NPM admin UI port (`81`) is commented out in `docker-compose.yml` by default. To use it:
+
+1. Uncomment `- "81:81"` in the `npm` service.
+2. Run `./setup.sh up`.
+3. Open `http://SERVER_IP:81`.
+4. Change the default `admin@example.com` / `changeme` credentials immediately.
+5. Prefer keeping the port disabled again (and use a firewall/SSH tunnel) when you are done.
+
+## Services
+
+### Synapse
+
+- Public homeserver URL: `https://matrix.DOMAIN`
+- Internal address: `http://synapse:8008`
+- Config: `config/generated/homeserver.yaml` (owned by UID 991, mode `600`)
+- Signing key: `config/generated/signing.key` (owned by UID 991, mode `600`)
+- Registration is disabled. Create users with `./setup.sh adduser`.
+
+### Element Web
+
+- Client URL: `https://web.DOMAIN`
+
+### Ketesa
+
+- Admin URL: `https://admin.DOMAIN`
+- Config: `config/generated/ketesa-config.json` (restricts the UI to `https://matrix.DOMAIN`)
+
+### Coturn
+
+- STUN/TURN: `3478` TCP and UDP
+- Relay port range: `49160-49200/UDP`
+- TLS is disabled in this stack (`no-tls`/`no-dtls`) because no certificate is mounted. If you need `turns:`, mount a certificate/key into Coturn, remove those options, and re-add the `turns:` URIs in `config/templates/homeserver.yaml.template`.
+- The telnet CLI and loopback/multicast peers are disabled.
+
+### Nginx Proxy Manager
+
+- HTTP/HTTPS: `80` and `443`
+- Admin UI: disabled by default (see above)
+- Domains and SSL are configured through NPM
+
+## Create an initial admin user
+
+After the stack is running:
 
 ```bash
-bash setup.sh adduser
+./setup.sh adduser
 ```
 
-Promote the account through Synapse Admin after the Matrix proxy host is available.
+The command asks for a username and password and then asks whether the user should be a Synapse admin. It uses Synapse's native `register_new_matrix_user` tool and the `registration_shared_secret` from the generated config.
+
+## Federation
+
+The generated well-known files are served by the `well-known` service. Create the `DOMAIN` proxy host as described above, then verify:
+
+```bash
+curl https://DOMAIN/.well-known/matrix/server
+curl https://DOMAIN/.well-known/matrix/client
+```
+
+You can also use a DNS SRV record instead of delegation:
+
+```text
+_matrix._tcp.DOMAIN. 3600 IN SRV 10 0 443 matrix.DOMAIN.
+```
+
+## Firewall
+
+Allow at least:
+
+```text
+80/tcp
+443/tcp
+3478/tcp
+3478/udp
+49160-49200/udp
+```
+
+The NPM admin port `81` should not be open to the internet.
+
+## Backups
+
+Back up both the database and the volumes:
+
+```bash
+docker compose exec -T postgres pg_dump -U synapse synapse > synapse.sql
+```
+
+Important volumes: `postgres_data`, `synapse_data`, `npm_data`, `npm_letsencrypt`, `npm_db_data`.
+
+## Useful Docker commands
+
+```bash
+docker compose up -d
+docker compose logs -f synapse
+docker compose logs -f npm
+docker compose ps
+docker compose down
+docker compose down -v   # also deletes data volumes
+```
+
+The scripts run `docker compose` as root (via `sudo`), so prefix commands with `sudo` if you run them by hand.
+
+## Security checklist
+
+- Use a real domain and valid DNS entries
+- Keep the NPM admin UI disabled or restricted to trusted IPs
+- Use strong random secrets in `.env` (generated by bootstrap)
+- `.env` and secret-bearing config files are mode `600`
+- Registration is disabled; create users explicitly
+- Do not expose Synapse directly without the reverse proxy
+- Keep Docker and images up to date
+- Back up the database and volumes regularly
+
+## Notes
+
+The project uses a single bash entrypoint (`./setup.sh`) instead of a Makefile. This keeps setup and maintenance simple and shell-native.
+
+## License
+
+This project is provided as-is for self-hosted Matrix deployments.
