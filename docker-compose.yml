@@ -142,8 +142,11 @@ services:
     networks:
       - matrix
 
+  # Optional STUN/TURN relay. setup.sh enables this profile only when
+  # COTURN_ENABLED=true in .env.
   coturn:
     image: coturn/coturn:${COTURN_VERSION}
+    profiles: ["coturn"]
     restart: unless-stopped
     environment:
       TZ: ${DEFAULT_TIMEZONE}

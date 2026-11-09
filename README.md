@@ -1,8 +1,8 @@
 # Matrix Server Setup
 
-A self-hosted Matrix stack built with Docker Compose: Synapse, PostgreSQL, Element Web, Coturn, Ketesa (the successor to Synapse Admin), and Nginx Proxy Manager.
+A self-hosted Matrix stack built with Docker Compose: Synapse, PostgreSQL, Element Web, optional Coturn, Ketesa (the successor to Synapse Admin), and Nginx Proxy Manager.
 
-The repository also includes a guided first-run installer. It asks for the base domain, public server IP, and timezone, generates strong random passwords and TURN secrets locally, renders the service configuration, validates it, and starts Docker Compose.
+The repository also includes a guided first-run installer. It asks for the base domain, public server IP, timezone, and whether to enable Coturn, generates strong random passwords (and a TURN secret when Coturn is enabled) locally, renders the service configuration, validates it, and starts Docker Compose.
 
 ## Guided installation
 
@@ -15,11 +15,14 @@ The installer will:
 
 1. Check Docker and Docker Compose v2.
 2. Prompt for any missing deployment values, including the base domain.
-3. Generate PostgreSQL, MariaDB, and TURN secrets using `openssl rand` (with `/dev/urandom` fallback).
-4. Write a permission-protected `.env` file (`0600`).
-5. Generate Synapse, Coturn, and Element configuration.
-6. Validate the environment and Compose file.
-7. Start the stack.
+3. Ask whether to enable Coturn. The default is **No**, so you must explicitly answer `y` to include it.
+4. Generate PostgreSQL, MariaDB, and (if enabled) TURN secrets using `openssl rand` (with `/dev/urandom` fallback).
+5. Write a permission-protected `.env` file (`0600`).
+6. Generate Synapse, Element, and (if enabled) Coturn configuration.
+7. Validate the environment and Compose file.
+8. Start the stack.
+
+Coturn is disabled unless `COTURN_ENABLED=true` in `.env`. You can change this later and rerun `./setup.sh up`; use `./setup.sh down` first when disabling it.
 
 To only create the environment file:
 
@@ -45,7 +48,7 @@ This repository replaces the older "edit Docker volumes by hand" workflow with a
 - Synapse runs as a dedicated service with a generated, version-controlled config
 - PostgreSQL stores Matrix data
 - Element Web provides the web client
-- Coturn handles STUN/TURN for voice and video
+- Coturn (optional) handles STUN/TURN for voice and video
 - Nginx Proxy Manager handles TLS and reverse proxying
 - Ketesa provides a browser-based admin UI
 - A small static service serves the federation `/.well-known` files
@@ -60,7 +63,7 @@ Internet
   │   ├── web.DOMAIN         -> element:80
   │   └── admin.DOMAIN       -> ketesa:8080
   │
-  └── 3478 TCP/UDP + UDP 49160-49200 -> Coturn
+  └── 3478 TCP/UDP + UDP 49160-49200 -> Coturn (optional)
 ```
 
 The homeserver is `matrix.DOMAIN`, while the Matrix `server_name` is `DOMAIN`. Federation discovery uses the well-known files served at `https://DOMAIN/.well-known/matrix/server` and `https://DOMAIN/.well-known/matrix/client`.
@@ -69,7 +72,8 @@ The homeserver is `matrix.DOMAIN`, while the Matrix `server_name` is `DOMAIN`. F
 
 - Docker Engine
 - Docker Compose v2 (`docker compose`)
-- A public VPS/server with ports 80, 443, 3478 (TCP/UDP), and 49160-49200/UDP open
+- A public VPS/server with ports 80 and 443 open
+- If Coturn is enabled: ports 3478 (TCP/UDP) and 49160-49200/UDP open
 - A valid domain with the [DNS records](#dns-records) configured
 - Standard Linux utilities (`awk`, `base64`, `dd`, `od`) and optionally `openssl` for secret generation
 - Optional: `jq` or `python3` for extra JSON/YAML validation
@@ -82,7 +86,7 @@ Create the DNS records before running the installer. Replace `DOMAIN` with your 
 | Type | Name | Value | Required | Purpose |
 | --- | --- | --- | --- | --- |
 | `A` | `DOMAIN` | `SERVER_IP` | Yes | Federation discovery files at `/.well-known/matrix/*` |
-| `A` | `matrix.DOMAIN` | `SERVER_IP` | Yes | Synapse client/federation API (port 443) and TURN (port 3478) |
+| `A` | `matrix.DOMAIN` | `SERVER_IP` | Yes | Synapse client/federation API (port 443); also TURN (port 3478) when Coturn is enabled |
 | `A` | `web.DOMAIN` | `SERVER_IP` | Yes | Element Web |
 | `A` | `admin.DOMAIN` | `SERVER_IP` | Yes | Ketesa admin UI |
 | `AAAA` | same names as above | Public IPv6 address | Only if the server has IPv6 | IPv6 clients, if NPM and Docker are configured for IPv6 |
@@ -106,7 +110,7 @@ _matrix._tcp          IN SRV   10 0 443 matrix.example.com.
 
 Notes:
 
-- **No separate `turn.DOMAIN` record is needed.** Coturn uses `matrix.DOMAIN` with `realm=matrix.DOMAIN` and advertises `turn:matrix.DOMAIN:3478` in the generated Synapse config.
+- **No separate `turn.DOMAIN` record is needed.** When Coturn is enabled, it uses `matrix.DOMAIN` with `realm=matrix.DOMAIN` and advertises `turn:matrix.DOMAIN:3478` in the generated Synapse config.
 - **TLS certificates depend on DNS.** Nginx Proxy Manager issues certificates over HTTP-01, so all four names must resolve to the server and ports 80/443 must be reachable before you request a certificate.
 - **Keep the records public.** The well-known files and Synapse must be reachable from the internet for federation. If you use Cloudflare, use "DNS only" (grey cloud) for `DOMAIN` and `matrix.DOMAIN`; the proxy mode can interfere with federation, WebSockets, and TURN.
 - **The SRV record only covers federation.** Element and other clients still look up `https://DOMAIN/.well-known/matrix/client`, so keep the `DOMAIN` proxy host and well-known service running even when you use SRV delegation.
@@ -172,6 +176,7 @@ The main variables are defined in `.env`:
 DOMAIN=example.com
 SERVER_IP=your-server-ip
 DEFAULT_TIMEZONE=UTC
+COTURN_ENABLED=false
 
 POSTGRES_PASSWORD=change-me
 NPM_DB_PASSWORD=change-me
@@ -191,7 +196,7 @@ KETESA_VERSION=latest
 NGINX_VERSION=alpine
 ```
 
-`change-me` values are replaced with random secrets by `bootstrap`. `.env` is written with mode `600`.
+`change-me` values are replaced with random secrets by `bootstrap`. `.env` is written with mode `600`. `TURN_SHARED_SECRET` is only required and only rendered into the configuration when `COTURN_ENABLED=true`; the guided setup asks before enabling Coturn and defaults to No.
 
 `DEFAULT_TIMEZONE` must be an IANA time zone name such as `Europe/Berlin` or `America/New_York`. The guided installer detects the host's time zone and uses it as the prompt default, but it always asks before writing the value. Avoid POSIX offset strings such as `GMT+2`: glibc and Docker interpret them with the opposite sign (`GMT+2` means UTC-2).
 
@@ -243,7 +248,9 @@ The NPM admin UI port (`81`) is commented out in `docker-compose.yml` by default
 - Admin URL: `https://admin.DOMAIN`
 - Config: `config/generated/ketesa-config.json` (restricts the UI to `https://matrix.DOMAIN`)
 
-### Coturn
+### Coturn (optional)
+
+Coturn is disabled by default. Enable it with `COTURN_ENABLED=true` in `.env` and run `./setup.sh up`; when disabling it again, run `./setup.sh down` first. Without Coturn, Synapse has no TURN configuration and clients rely on direct connections or other relays.
 
 - STUN/TURN: `3478` TCP and UDP
 - Relay port range: `49160-49200/UDP`
@@ -291,6 +298,11 @@ Allow at least:
 ```text
 80/tcp
 443/tcp
+```
+
+If Coturn is enabled, also allow:
+
+```text
 3478/tcp
 3478/udp
 49160-49200/udp

@@ -17,17 +17,24 @@ set -a
 source "$ENV_FILE"
 set +a
 
+case "${COTURN_ENABLED:-false}" in
+  [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) COTURN_ENABLED="true" ;;
+  *) COTURN_ENABLED="false" ;;
+esac
+
 required_vars=(
   DOMAIN
   SERVER_IP
   POSTGRES_PASSWORD
   NPM_DB_PASSWORD
   NPM_DB_ROOT_PASSWORD
-  TURN_SHARED_SECRET
   SYNAPSE_MACAROON_SECRET
   SYNAPSE_FORM_SECRET
   SYNAPSE_REGISTRATION_SECRET
 )
+if [[ "$COTURN_ENABLED" == "true" ]]; then
+  required_vars+=(TURN_SHARED_SECRET)
+fi
 
 for var in "${required_vars[@]}"; do
   [[ -n "${!var:-}" ]] || fail "missing required variable: $var"
@@ -44,13 +51,15 @@ fi
 generated_files=(
   "$OUT_DIR/homeserver.yaml"
   "$OUT_DIR/log.config"
-  "$OUT_DIR/turnserver.conf"
   "$OUT_DIR/signing.key"
   "$OUT_DIR/element-config.json"
   "$OUT_DIR/ketesa-config.json"
   "$OUT_DIR/well-known/matrix/server"
   "$OUT_DIR/well-known/matrix/client"
 )
+if [[ "$COTURN_ENABLED" == "true" ]]; then
+  generated_files+=("$OUT_DIR/turnserver.conf")
+fi
 
 for path in "${generated_files[@]}"; do
   [[ -f "$path" ]] || fail "missing generated file: $path (run ./setup.sh bootstrap)"
@@ -59,6 +68,15 @@ done
 for key in signing_key macaroon_secret_key form_secret registration_shared_secret; do
   grep -q "^${key}:" "$OUT_DIR/homeserver.yaml" || fail "homeserver.yaml is missing $key"
 done
+
+if [[ "$COTURN_ENABLED" == "true" ]]; then
+  grep -q "^turn_uris:" "$OUT_DIR/homeserver.yaml" || fail "homeserver.yaml is missing TURN configuration"
+  [[ -s "$OUT_DIR/turnserver.conf" ]] || fail "turnserver.conf is empty"
+else
+  if grep -q "^turn_uris:" "$OUT_DIR/homeserver.yaml"; then
+    fail "homeserver.yaml still contains TURN configuration but COTURN_ENABLED is false (run ./setup.sh bootstrap)"
+  fi
+fi
 
 json_files=(
   "$OUT_DIR/element-config.json"

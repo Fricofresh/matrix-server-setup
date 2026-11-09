@@ -108,7 +108,7 @@ init_env() {
   printf '\n%b\n' "${cyan}Matrix Server Setup — guided configuration${reset}"
   info "Answer the questions below. Passwords and shared secrets are generated locally with a cryptographically secure random source."
 
-  local domain server_ip timezone detected_timezone
+  local domain server_ip timezone detected_timezone coturn_enabled answer
   domain="$(prompt_nonempty 'Base domain (for example example.com)')"
   server_ip="$(prompt_nonempty 'Public server IP' "$(server_ip_default)")"
 
@@ -121,11 +121,21 @@ init_env() {
     warn "Timezone '$timezone' was not found in /usr/share/zoneinfo; containers may fall back to UTC."
   fi
 
+  coturn_enabled="false"
+  answer=""
+  if [[ -t 0 ]]; then
+    read -r -p "Enable Coturn (STUN/TURN relay for voice and video)? [y/N]: " answer || true
+  fi
+  case "$answer" in
+    [yY] | [yY][eE][sS]) coturn_enabled="true" ;;
+  esac
+
   umask 077
   cat >"$ENV_FILE" <<EOF
 DOMAIN=$domain
 SERVER_IP=$server_ip
 DEFAULT_TIMEZONE=$timezone
+COTURN_ENABLED=$coturn_enabled
 
 POSTGRES_PASSWORD=$(random_password)
 NPM_DB_PASSWORD=$(random_password)
@@ -144,16 +154,46 @@ EOF
 
   chmod 600 "$ENV_FILE"
   success "Created $ENV_FILE with generated secrets."
+  if [[ "$coturn_enabled" != "true" ]]; then
+    info "Coturn is disabled. Voice and video may not work across restrictive networks."
+  fi
 }
 
 require_env() {
   [ -f "$ENV_FILE" ] || fail "Missing .env. Run ./setup.sh init first."
 }
 
+coturn_enabled() {
+  local value=""
+
+  [ -f "$ENV_FILE" ] || return 1
+  value="$(sed -n 's/^COTURN_ENABLED=//p' "$ENV_FILE" | tail -n 1 | tr -d '"'"'"'[:space:]' | tr '[:upper:]' '[:lower:]')"
+
+  case "$value" in
+    true | yes | on | 1) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
 compose() {
+  local args=(
+    docker compose
+    --project-directory "$ROOT_DIR"
+    -f "$ROOT_DIR/docker-compose.yml"
+  )
+
+  if coturn_enabled; then
+    args+=(--profile coturn)
+  fi
+
+  "${args[@]}" "$@"
+}
+
+compose_with_coturn() {
   docker compose \
     --project-directory "$ROOT_DIR" \
     -f "$ROOT_DIR/docker-compose.yml" \
+    --profile coturn \
     "$@"
 }
 
@@ -174,12 +214,16 @@ check() {
 up() {
   bootstrap
   validate
+  if ! coturn_enabled; then
+    # Remove a Coturn container left over from a previous enabled run.
+    compose_with_coturn rm -sf coturn >/dev/null 2>&1 || true
+  fi
   compose up -d --remove-orphans
 }
 
 down() {
   require_env
-  compose down --remove-orphans
+  compose_with_coturn down --remove-orphans
 }
 
 logs() {

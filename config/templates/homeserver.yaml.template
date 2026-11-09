@@ -37,9 +37,11 @@ report_stats: false
 enable_registration: false
 enable_registration_without_verification: false
 
+# BEGIN COTURN
 turn_uris:
   - "turn:matrix.${DOMAIN}:3478?transport=udp"
   - "turn:matrix.${DOMAIN}:3478?transport=tcp"
 turn_shared_secret: "${TURN_SHARED_SECRET}"
 turn_user_lifetime: 3600000
 turn_allow_guests: false
+# END COTURN

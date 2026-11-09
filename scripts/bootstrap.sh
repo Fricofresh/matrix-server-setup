@@ -30,6 +30,11 @@ mkdir -p "$OUT_DIR" "$WELLKNOWN_DIR"
 chmod 700 "$OUT_DIR"
 chmod 755 "$OUT_DIR/well-known" "$WELLKNOWN_DIR"
 
+case "${COTURN_ENABLED:-false}" in
+  [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) COTURN_ENABLED="true" ;;
+  *) COTURN_ENABLED="false" ;;
+esac
+
 RENDER_KEYS=(
   DOMAIN
   SERVER_IP
@@ -41,6 +46,9 @@ RENDER_KEYS=(
 )
 
 for key in "${RENDER_KEYS[@]}"; do
+  if [[ "$key" == "TURN_SHARED_SECRET" && "$COTURN_ENABLED" != "true" ]]; then
+    continue
+  fi
   if [[ -z "${!key-}" ]]; then
     echo "Missing required environment variable: $key" >&2
     exit 1
@@ -112,9 +120,30 @@ set_coturn_owner() {
   fi
 }
 
+# Keep the TURN settings in homeserver.yaml in sync with COTURN_ENABLED.
+set_homeserver_turn() {
+  local file="$1"
+  local tmp="${file}.tmp"
+
+  awk -v keep="$COTURN_ENABLED" '
+    /^# BEGIN COTURN$/ { in_block = 1; next }
+    /^# END COTURN$/ { in_block = 0; next }
+    !in_block || keep == "true"
+  ' "$file" >"$tmp"
+
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$file"
+}
+
 render_template "$TEMPLATE_DIR/homeserver.yaml.template" "$OUT_DIR/homeserver.yaml"
+set_homeserver_turn "$OUT_DIR/homeserver.yaml"
 render_template "$TEMPLATE_DIR/log.config.template" "$OUT_DIR/log.config"
-render_template "$TEMPLATE_DIR/turnserver.conf.template" "$OUT_DIR/turnserver.conf"
+if [[ "$COTURN_ENABLED" == "true" ]]; then
+  render_template "$TEMPLATE_DIR/turnserver.conf.template" "$OUT_DIR/turnserver.conf"
+else
+  # Drop a stale config from a previous enabled run.
+  rm -f "$OUT_DIR/turnserver.conf"
+fi
 render_template "$TEMPLATE_DIR/element-config.json.template" "$OUT_DIR/element-config.json"
 render_template "$TEMPLATE_DIR/ketesa-config.json.template" "$OUT_DIR/ketesa-config.json"
 render_template "$TEMPLATE_DIR/well-known-server.json.template" "$WELLKNOWN_DIR/server"
@@ -123,11 +152,15 @@ render_template "$TEMPLATE_DIR/well-known-client.json.template" "$WELLKNOWN_DIR/
 generate_signing_key "$OUT_DIR/signing.key"
 
 # Secret-bearing files: readable only by their owner.
-chmod 600 \
-  "$OUT_DIR/homeserver.yaml" \
-  "$OUT_DIR/log.config" \
-  "$OUT_DIR/turnserver.conf" \
+secret_files=(
+  "$OUT_DIR/homeserver.yaml"
+  "$OUT_DIR/log.config"
   "$OUT_DIR/signing.key"
+)
+if [[ "$COTURN_ENABLED" == "true" ]]; then
+  secret_files+=("$OUT_DIR/turnserver.conf")
+fi
+chmod 600 "${secret_files[@]}"
 
 # Public files: safe to serve and readable by the containers.
 chmod 644 \
@@ -141,10 +174,16 @@ set_synapse_owner \
   "$OUT_DIR/log.config" \
   "$OUT_DIR/signing.key"
 
-set_coturn_owner "$OUT_DIR/turnserver.conf"
+if [[ "$COTURN_ENABLED" == "true" ]]; then
+  set_coturn_owner "$OUT_DIR/turnserver.conf"
+fi
 
 if [[ "${EUID}" -ne 0 ]]; then
-  echo "Warning: run as root so the Synapse and Coturn configs can be owned by their container users." >&2
+  if [[ "$COTURN_ENABLED" == "true" ]]; then
+    echo "Warning: run as root so the Synapse and Coturn configs can be owned by their container users." >&2
+  else
+    echo "Warning: run as root so the Synapse config can be owned by its container user." >&2
+  fi
 fi
 
 echo "Generated config files in $OUT_DIR"

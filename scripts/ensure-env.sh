@@ -120,6 +120,7 @@ done
 
 for entry in \
   "DEFAULT_TIMEZONE=UTC" \
+  "COTURN_ENABLED=false" \
   "SYNAPSE_VERSION=latest" \
   "POSTGRES_VERSION=latest" \
   "ELEMENT_VERSION=latest" \
