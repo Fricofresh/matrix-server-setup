@@ -7,6 +7,7 @@ listeners:
   - port: 8008
     tls: false
     type: http
+    bind_addresses: ["0.0.0.0"]
     x_forwarded: true
     resources:
       - names: [client, federation]
@@ -22,18 +23,23 @@ database:
     port: 5432
     sslmode: disable
 
-log_config: "/data/localhost.log.config"
+log_config: "/data/log.config"
 media_store_path: "/data/media_store"
 uploads_path: "/data/uploads"
+max_upload_size: "50M"
 
-enable_registration: true
-enable_registration_without_verification: true
+signing_key: "/data/signing.key"
+macaroon_secret_key: "${SYNAPSE_MACAROON_SECRET}"
+form_secret: "${SYNAPSE_FORM_SECRET}"
+registration_shared_secret: "${SYNAPSE_REGISTRATION_SECRET}"
+
+report_stats: false
+enable_registration: false
+enable_registration_without_verification: false
 
 turn_uris:
   - "turn:matrix.${DOMAIN}:3478?transport=udp"
   - "turn:matrix.${DOMAIN}:3478?transport=tcp"
-  - "turns:matrix.${DOMAIN}:5349?transport=tcp"
-  - "turns:matrix.${DOMAIN}:5349?transport=udp"
 turn_shared_secret: "${TURN_SHARED_SECRET}"
-turn_user_lifetime: 86400000
+turn_user_lifetime: 3600000
 turn_allow_guests: false

@@ -28,13 +28,13 @@ Usage:
   ./setup.sh bootstrap       Generate runtime config from .env
   ./setup.sh validate        Validate .env and generated config
   ./setup.sh check           Validate Docker Compose configuration
-  ./setup.sh up              Start the stack
+  ./setup.sh up              Generate config, validate, then start the stack
   ./setup.sh down            Stop the stack
   ./setup.sh logs            Tail service logs
   ./setup.sh ps              Show container status
   ./setup.sh shell-synapse   Open a shell in Synapse
   ./setup.sh shell-npm       Open a shell in Nginx Proxy Manager
-  ./setup.sh adduser         Create a Matrix user in Synapse
+  ./setup.sh adduser         Create a Matrix user in Synapse (optionally as admin)
   ./setup.sh help            Show this help
   ./setup.sh help-synapse    Show Synapse command help
 EOF
@@ -117,8 +117,14 @@ require_env() {
   [ -f "$ENV_FILE" ] || fail "Missing .env. Run ./setup.sh init first."
 }
 
+compose() {
+  docker compose \
+    --project-directory "$ROOT_DIR" \
+    -f "$ROOT_DIR/docker-compose.yml" \
+    "$@"
+}
+
 bootstrap() {
-  require_env
   "$ROOT_DIR/scripts/bootstrap.sh"
 }
 
@@ -127,22 +133,63 @@ validate() {
   "$ROOT_DIR/scripts/validate-config.sh"
 }
 
-check() { "$ROOT_DIR/scripts/check-compose.sh"; }
-up() { docker compose -f "$ROOT_DIR/docker-compose.yml" up -d; }
-down() { docker compose -f "$ROOT_DIR/docker-compose.yml" down; }
-logs() { docker compose -f "$ROOT_DIR/docker-compose.yml" logs -f; }
-ps() { docker compose -f "$ROOT_DIR/docker-compose.yml" ps; }
-shell_synapse() { docker compose -f "$ROOT_DIR/docker-compose.yml" exec synapse /bin/bash; }
-shell_npm() { docker compose -f "$ROOT_DIR/docker-compose.yml" exec npm /bin/bash; }
+check() {
+  require_env
+  "$ROOT_DIR/scripts/check-compose.sh"
+}
+
+up() {
+  bootstrap
+  validate
+  compose up -d
+}
+
+down() {
+  require_env
+  compose down --remove-orphans
+}
+
+logs() {
+  require_env
+  compose logs -f
+}
+
+ps() {
+  require_env
+  compose ps
+}
+
+shell_synapse() {
+  require_env
+  compose exec synapse /bin/bash
+}
+
+shell_npm() {
+  require_env
+  compose exec npm /bin/bash
+}
 
 help_synapse() {
-  docker compose -f "$ROOT_DIR/docker-compose.yml" exec synapse \
-    python -m synapse.app.homeserver --help
+  require_env
+  compose exec synapse python -m synapse.app.homeserver --help
 }
 
 add_user() {
-  docker compose -f "$ROOT_DIR/docker-compose.yml" exec synapse \
-    register_new_matrix_user -c /data/homeserver.yaml http://localhost:8008
+  require_env
+
+  local admin_flag="--no-admin"
+  local answer=""
+
+  if [[ -t 0 ]]; then
+    read -r -p "Create this user as a Synapse admin? [y/N]: " answer || true
+  fi
+
+  case "$answer" in
+    [yY] | [yY][eE][sS]) admin_flag="--admin" ;;
+  esac
+
+  compose exec synapse \
+    register_new_matrix_user -c /data/homeserver.yaml "$admin_flag" http://localhost:8008
 }
 
 install_stack() {
