@@ -25,8 +25,8 @@ services:
       DB_MYSQL_NAME: npm
       DISABLE_IPV6: "true"
     volumes:
-      - npm_data:/data
-      - npm_letsencrypt:/etc/letsencrypt
+      - ./npm/data:/data
+      - ./npm/letsencrypt:/etc/letsencrypt
     depends_on:
       npm-db:
         condition: service_healthy
@@ -49,7 +49,7 @@ services:
       POSTGRES_USER: synapse
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
     volumes:
-      - postgres_data:/var/lib/postgresql/data
+      - ./postgres-data:/var/lib/postgresql/data
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U synapse -d synapse"]
       interval: 10s
@@ -66,7 +66,7 @@ services:
     user: root
     entrypoint: ["sh", "-c", "chown -R 991:991 /data"]
     volumes:
-      - synapse_data:/data
+      - ./synapse-data/:/data
     restart: "no"
     logging: *default-logging
 
@@ -85,7 +85,7 @@ services:
       - ./config/generated/homeserver.yaml:/data/homeserver.yaml:ro
       - ./config/generated/log.config:/data/log.config:ro
       - ./config/generated/signing.key:/data/signing.key:ro
-      - synapse_data:/data
+      - ./synapse-data/:/data
     ports:
       - "127.0.0.1:8008:8008"
     healthcheck:
@@ -111,7 +111,7 @@ services:
       TZ: ${DEFAULT_TIMEZONE}
       SERVER_HOST: 0.0.0.0
     volumes:
-      - ./config/generated/ketesa-config.json:/var/public/config.json:ro
+      - ./ketesa/ketesa-config.json:/var/public/config.json:ro
     logging: *default-logging
     networks:
       - matrix
@@ -122,7 +122,7 @@ services:
     environment:
       TZ: ${DEFAULT_TIMEZONE}
     volumes:
-      - ./config/generated/element-config.json:/app/config.json:ro
+      - ./element/element-config.json:/app/config.json:ro
     logging: *default-logging
     networks:
       - matrix
@@ -140,7 +140,7 @@ services:
       - "3478:3478/udp"
       - "49160-49200:49160-49200/udp"
     volumes:
-      - ./config/generated/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
     command: ["-c", "/etc/coturn/turnserver.conf"]
     healthcheck:
       # The official image has no nc/netcat, so use bash's /dev/tcp support.
@@ -158,7 +158,7 @@ services:
     environment:
       TZ: ${DEFAULT_TIMEZONE}
     volumes:
-      - ./config/generated/well-known:/usr/share/nginx/html/.well-known:ro
+      - ./nginx/well-known:/usr/share/nginx/html/.well-known:ro
     logging: *default-logging
     networks:
       - matrix
@@ -166,10 +166,3 @@ services:
 networks:
   matrix:
     driver: bridge
-
-volumes:
-  npm_data:
-  npm_letsencrypt:
-  npm_db_data:
-  postgres_data:
-  synapse_data:

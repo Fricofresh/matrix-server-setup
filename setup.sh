@@ -215,23 +215,6 @@ compose() {
   "${args[@]}" "$@"
 }
 
-compose() {
-  local args=(
-    docker compose
-    --project-directory "$ROOT_DIR"
-    -f "$ROOT_DIR/docker-compose.yml"
-  )
-
-  if coturn_enabled; then
-    args+=(--profile coturn)
-  fi
-
-  if npm_enabled; then
-    args+=(--profile npm)
-  fi
-
-  "${args[@]}" "$@"
-}
 
 bootstrap() {
   "$ROOT_DIR/scripts/bootstrap.sh"
@@ -252,14 +235,20 @@ up() {
   validate
   if ! coturn_enabled; then
     # Remove a Coturn container left over from a previous enabled run.
-    compose_with_coturn rm -sf coturn >/dev/null 2>&1 || true
+    compose rm -sf coturn >/dev/null 2>&1 || true
   fi
-  compose up -d --remove-orphans
+  compose up -d --remove-orphans || {
+    echo "Error: Failed to start containers. Stopping any running containers..." >&2
+    echo "Container logs:" >&2
+    compose logs --no-color || true
+    down
+    exit 1
+  }
 }
 
 down() {
   require_env
-  compose_with_coturn down --remove-orphans
+  compose down
 }
 
 logs() {
