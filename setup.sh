@@ -141,7 +141,7 @@ check() {
 up() {
   bootstrap
   validate
-  compose up -d
+  compose up -d --remove-orphans
 }
 
 down() {
