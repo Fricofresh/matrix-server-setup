@@ -4,48 +4,47 @@ umask 077
 
 ENV_FILE="$1"
 
-if ! command -v python3 >/dev/null 2>&1; then
-  echo "python3 is required to manage .env values. Please install it." >&2
-  exit 1
-fi
-
 generate_secret() {
   if command -v openssl >/dev/null 2>&1; then
     openssl rand -hex 24
   else
-    python3 -c 'import secrets; print(secrets.token_hex(24))'
+    dd if=/dev/urandom bs=24 count=1 2>/dev/null | od -An -tx1 | tr -d ' \n'
   fi
 }
 
 set_env() {
   local key="$1"
   local value="$2"
+  local quoted
+  local tmp
 
-  python3 - "$ENV_FILE" "$key" "$value" <<'PY'
-import os
-import shlex
-import sys
-from pathlib import Path
+  quoted="$(printf '%q' "$value")"
+  tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
 
-path, key, value = sys.argv[1:]
-path = Path(path)
-lines = path.read_text().splitlines()
-replacement = f"{key}={shlex.quote(value)}"
-found = False
+  if ! ENV_KEY="$key" ENV_VALUE="$quoted" awk '
+    BEGIN {
+      key = ENVIRON["ENV_KEY"]
+      value = ENVIRON["ENV_VALUE"]
+      found = 0
+    }
+    index($0, key "=") == 1 {
+      print key "=" value
+      found = 1
+      next
+    }
+    { print }
+    END {
+      if (!found) {
+        print key "=" value
+      }
+    }
+  ' "$ENV_FILE" >"$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
 
-for i, line in enumerate(lines):
-    if line.startswith(f"{key}="):
-        lines[i] = replacement
-        found = True
-
-if not found:
-    lines.append(replacement)
-
-tmp = path.with_name(path.name + ".tmp")
-tmp.write_text("\n".join(lines) + "\n")
-os.chmod(tmp, 0o600)
-os.replace(tmp, path)
-PY
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$ENV_FILE"
 }
 
 prompt_or_generate() {

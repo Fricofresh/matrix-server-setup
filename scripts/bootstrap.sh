@@ -30,64 +30,73 @@ mkdir -p "$OUT_DIR" "$WELLKNOWN_DIR"
 chmod 700 "$OUT_DIR"
 chmod 755 "$OUT_DIR/well-known" "$WELLKNOWN_DIR"
 
+RENDER_KEYS=(
+  DOMAIN
+  SERVER_IP
+  POSTGRES_PASSWORD
+  TURN_SHARED_SECRET
+  SYNAPSE_MACAROON_SECRET
+  SYNAPSE_FORM_SECRET
+  SYNAPSE_REGISTRATION_SECRET
+)
+
+for key in "${RENDER_KEYS[@]}"; do
+  if [[ -z "${!key-}" ]]; then
+    echo "Missing required environment variable: $key" >&2
+    exit 1
+  fi
+done
+
 render_template() {
   local template="$1"
   local output="$2"
-  python3 - "$template" "$output" <<'PY'
-import os
-import sys
-from pathlib import Path
-from string import Template
+  local content
+  local key
+  local value
+  local placeholder
+  local allowed=" ${RENDER_KEYS[*]} "
+  local tmp
 
-template_path = Path(sys.argv[1])
-out_path = Path(sys.argv[2])
+  # Validate the placeholders declared by the template before substituting.
+  # Checking the rendered output instead would reject legitimate secret values
+  # that happen to contain "${".
+  # shellcheck disable=SC2016 # ${...} is the template syntax, not a shell expansion
+  while IFS= read -r placeholder; do
+    [[ -n "$placeholder" ]] || continue
+    placeholder="${placeholder#\$\{}"
+    placeholder="${placeholder%\}}"
+    if [[ "$allowed" != *" $placeholder "* ]]; then
+      echo "$template: unknown placeholder \${$placeholder}" >&2
+      exit 1
+    fi
+  done < <(grep -oE '\$\{[A-Za-z_][A-Za-z0-9_]*\}' "$template" || true)
 
-required = {
-    "DOMAIN",
-    "SERVER_IP",
-    "POSTGRES_PASSWORD",
-    "TURN_SHARED_SECRET",
-    "SYNAPSE_MACAROON_SECRET",
-    "SYNAPSE_FORM_SECRET",
-    "SYNAPSE_REGISTRATION_SECRET",
-}
+  content="$(<"$template")"
 
-missing = sorted(key for key in required if not os.environ.get(key))
-if missing:
-    sys.exit("Missing required environment variables: " + ", ".join(missing))
+  for key in "${RENDER_KEYS[@]}"; do
+    value="${!key}"
+    # Bash treats & and \ specially in ${var//pattern/replacement}.
+    value="${value//\\/\\\\}"
+    value="${value//&/\\&}"
+    content="${content//\$\{$key\}/$value}"
+  done
 
-mapping = {key: os.environ[key] for key in required}
-content = template_path.read_text(encoding="utf-8")
-
-try:
-    rendered = Template(content).substitute(mapping)
-except KeyError as exc:
-    sys.exit(f"{template_path}: unresolved placeholder {exc}")
-
-tmp = out_path.with_name(out_path.name + ".tmp")
-tmp.write_text(rendered, encoding="utf-8")
-os.chmod(tmp, 0o600)
-os.replace(tmp, out_path)
-PY
+  tmp="${output}.tmp"
+  printf '%s\n' "$content" >"$tmp"
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$output"
 }
 
 generate_signing_key() {
   local path="$1"
+  local seed
 
   if [[ -s "$path" ]]; then
     return
   fi
 
-  python3 - "$path" <<'PY'
-import base64
-import os
-import sys
-from pathlib import Path
-
-seed = os.urandom(32)
-key = base64.b64encode(seed).decode("ascii").rstrip("=")
-Path(sys.argv[1]).write_text(f"ed25519 {key}\n", encoding="utf-8")
-PY
+  seed="$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -d '\n=')"
+  printf 'ed25519 %s\n' "$seed" >"$path"
 }
 
 set_synapse_owner() {
