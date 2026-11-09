@@ -2,10 +2,20 @@ use-auth-secret
 static-auth-secret=${TURN_SHARED_SECRET}
 realm=matrix.${DOMAIN}
 listening-port=3478
-tls-listening-port=5349
 min-port=49160
 max-port=49200
-verbose
-allow-loopback-peers
-cli-password=${TURN_SHARED_SECRET}
 external-ip=${SERVER_IP}
+
+# TLS is terminated by the reverse proxy in this stack. Coturn only serves
+# plain TURN/STUN; enable cert/pkey (and turns: URIs) if you need TURN over TLS.
+no-tls
+no-dtls
+
+# Do not expose the telnet CLI or relay to loopback/multicast peers.
+no-cli
+no-loopback-peers
+no-multicast-peers
+
+fingerprint
+stale-nonce
+log-file=stdout
