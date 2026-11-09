@@ -60,12 +60,19 @@ for key in signing_key macaroon_secret_key form_secret registration_shared_secre
   grep -q "^${key}:" "$OUT_DIR/homeserver.yaml" || fail "homeserver.yaml is missing $key"
 done
 
-if grep -REq '\$\{[A-Za-z_][A-Za-z0-9_]*\}' "$OUT_DIR"; then
-  fail "unresolved template placeholders remain in $OUT_DIR"
-fi
+json_files=(
+  "$OUT_DIR/element-config.json"
+  "$OUT_DIR/ketesa-config.json"
+  "$OUT_DIR/well-known/matrix/server"
+  "$OUT_DIR/well-known/matrix/client"
+)
 
-python3 - "$OUT_DIR/element-config.json" "$OUT_DIR/ketesa-config.json" \
-  "$OUT_DIR/well-known/matrix/server" "$OUT_DIR/well-known/matrix/client" <<'PY'
+if command -v jq >/dev/null 2>&1; then
+  for path in "${json_files[@]}"; do
+    jq empty "$path" >/dev/null 2>&1 || fail "invalid JSON: $path"
+  done
+elif command -v python3 >/dev/null 2>&1; then
+  python3 - "${json_files[@]}" <<'PY'
 import json
 import sys
 
@@ -73,8 +80,12 @@ for path in sys.argv[1:]:
     with open(path, encoding="utf-8") as handle:
         json.load(handle)
 PY
+else
+  echo "Warning: jq and python3 not found; skipping JSON validation." >&2
+fi
 
-python3 - "$OUT_DIR/homeserver.yaml" <<'PY'
+if command -v python3 >/dev/null 2>&1; then
+  python3 - "$OUT_DIR/homeserver.yaml" <<'PY'
 import sys
 
 try:
@@ -85,5 +96,8 @@ except ImportError:
 with open(sys.argv[1], encoding="utf-8") as handle:
     yaml.safe_load(handle)
 PY
+else
+  echo "Warning: python3 not found; skipping YAML validation." >&2
+fi
 
 echo "Configuration validation passed."

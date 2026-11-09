@@ -71,7 +71,8 @@ The homeserver is `matrix.DOMAIN`, while the Matrix `server_name` is `DOMAIN`. F
 - Docker Compose v2 (`docker compose`)
 - A public VPS/server with ports 80, 443, 3478 (TCP/UDP), and 49160-49200/UDP open
 - A valid domain with DNS records configured
-- `python3` and either `openssl` or `python3` available on the host
+- Standard Linux utilities (`awk`, `base64`, `dd`, `od`) and optionally `openssl` for secret generation
+- Optional: `jq` or `python3` for extra JSON/YAML validation
 - Root access (the scripts use `sudo`; the deploying user does not need to be in the `docker` group)
 
 Example DNS:
