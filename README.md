@@ -193,6 +193,8 @@ NGINX_VERSION=alpine
 
 `change-me` values are replaced with random secrets by `bootstrap`. `.env` is written with mode `600`.
 
+`DEFAULT_TIMEZONE` must be an IANA time zone name such as `Europe/Berlin` or `America/New_York`. The guided installer detects the host's time zone and uses it as the prompt default, but it always asks before writing the value. Avoid POSIX offset strings such as `GMT+2`: glibc and Docker interpret them with the opposite sign (`GMT+2` means UTC-2).
+
 > **Tip:** pin the image versions after the first successful deployment. `latest` is convenient for setup but a major PostgreSQL or MariaDB upgrade can make the data directory incompatible.
 
 ## Nginx Proxy Manager configuration

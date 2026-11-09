@@ -62,6 +62,30 @@ server_ip_default() {
   fi
 }
 
+server_timezone_default() {
+  local tz=""
+
+  if command -v timedatectl >/dev/null 2>&1; then
+    tz="$(timedatectl show --property=Timezone --value 2>/dev/null || true)"
+  fi
+
+  if [ -z "$tz" ] && [ -r /etc/timezone ]; then
+    tz="$(head -n 1 /etc/timezone 2>/dev/null | tr -d '[:space:]')"
+  fi
+
+  if [ -z "$tz" ] && [ -L /etc/localtime ]; then
+    tz="$(readlink -f /etc/localtime 2>/dev/null | sed -n 's#^.*/zoneinfo/##p')"
+  fi
+
+  # Use the detected zone only when it is a real IANA zone. A POSIX string such
+  # as GMT+2 is not a zone name and has the opposite sign in glibc/Docker.
+  if [ -n "$tz" ] && { [ ! -d /usr/share/zoneinfo ] || [ -e "/usr/share/zoneinfo/$tz" ]; }; then
+    printf '%s' "$tz"
+  else
+    printf 'UTC'
+  fi
+}
+
 prompt_nonempty() {
   local label="$1" default_value="${2:-}" value
   if [ -n "$default_value" ]; then
@@ -84,10 +108,18 @@ init_env() {
   printf '\n%b\n' "${cyan}Matrix Server Setup — guided configuration${reset}"
   info "Answer the questions below. Passwords and shared secrets are generated locally with a cryptographically secure random source."
 
-  local domain server_ip timezone
+  local domain server_ip timezone detected_timezone
   domain="$(prompt_nonempty 'Base domain (for example example.com)')"
   server_ip="$(prompt_nonempty 'Public server IP' "$(server_ip_default)")"
-  timezone="$(prompt_nonempty 'Timezone' 'UTC')"
+
+  detected_timezone="$(server_timezone_default)"
+  info "Detected server timezone: $detected_timezone"
+  info "Use an IANA time zone name (for example Europe/Berlin). Avoid POSIX offsets like GMT+2: glibc and Docker interpret them with the opposite sign."
+  timezone="$(prompt_nonempty 'Timezone' "$detected_timezone")"
+
+  if [ -d /usr/share/zoneinfo ] && [ ! -e "/usr/share/zoneinfo/$timezone" ]; then
+    warn "Timezone '$timezone' was not found in /usr/share/zoneinfo; containers may fall back to UTC."
+  fi
 
   umask 077
   cat >"$ENV_FILE" <<EOF
