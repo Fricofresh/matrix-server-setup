@@ -1,18 +1,19 @@
 #!/usr/bin/env bash
-# filepath: /home/fricofresh/Documents/git/matrix-server-setup/scripts/ensure-env.sh
-
 set -Eeuo pipefail
+umask 077
 
 ENV_FILE="$1"
+
+if ! command -v python3 >/dev/null 2>&1; then
+  echo "python3 is required to manage .env values. Please install it." >&2
+  exit 1
+fi
 
 generate_secret() {
   if command -v openssl >/dev/null 2>&1; then
     openssl rand -hex 24
-  elif command -v python3 >/dev/null 2>&1; then
+  else
     python3 -c 'import secrets; print(secrets.token_hex(24))'
-  else  
-    echo "python3 not found. Please install it"
-    exit 1
   fi
 }
 
@@ -21,11 +22,13 @@ set_env() {
   local value="$2"
 
   python3 - "$ENV_FILE" "$key" "$value" <<'PY'
+import os
 import shlex
 import sys
 from pathlib import Path
 
 path, key, value = sys.argv[1:]
+path = Path(path)
 lines = path.read_text().splitlines()
 replacement = f"{key}={shlex.quote(value)}"
 found = False
@@ -34,12 +37,14 @@ for i, line in enumerate(lines):
     if line.startswith(f"{key}="):
         lines[i] = replacement
         found = True
-        break
 
 if not found:
     lines.append(replacement)
 
-path.write_text("\n".join(lines) + "\n")
+tmp = path.with_name(path.name + ".tmp")
+tmp.write_text("\n".join(lines) + "\n")
+os.chmod(tmp, 0o600)
+os.replace(tmp, path)
 PY
 }
 
@@ -49,6 +54,9 @@ prompt_or_generate() {
   local value=""
 
   if [[ -n "$current" && "$current" != "change-me" ]]; then
+    if ! grep -q "^${key}=" "$ENV_FILE"; then
+      set_env "$key" "$current"
+    fi
     return
   fi
 
@@ -61,32 +69,52 @@ prompt_or_generate() {
   set_env "$key" "$value"
 }
 
-[[ -f "$ENV_FILE" ]] || touch "$ENV_FILE"
+if [[ ! -f "$ENV_FILE" ]]; then
+  touch "$ENV_FILE"
+  chmod 600 "$ENV_FILE"
+fi
 
 set -a
 source "$ENV_FILE"
 set +a
 
 if [[ -z "${DOMAIN-}" || "$DOMAIN" == "example.com" ]]; then
-  read -r -p "Enter DOMAIN: " DOMAIN
+  DOMAIN=""
+  if [[ -t 0 ]]; then
+    read -r -p "Enter DOMAIN: " DOMAIN || true
+  fi
   [[ -n "$DOMAIN" ]] || {
-    echo "DOMAIN is required." >&2
+    echo "DOMAIN is required. Set it in $ENV_FILE or run this script interactively." >&2
     exit 1
   }
   set_env DOMAIN "$DOMAIN"
 fi
 
 if [[ -z "${SERVER_IP-}" ]]; then
-  SERVER_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
-  [[ -n "$SERVER_IP" ]] || read -r -p "Enter SERVER_IP: " SERVER_IP
-  [[ -n "$SERVER_IP" ]] || {
-    echo "SERVER_IP is required." >&2
+  if command -v ip >/dev/null 2>&1; then
+    SERVER_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
+  fi
+  if [[ -z "${SERVER_IP-}" ]]; then
+    SERVER_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  fi
+  if [[ -z "${SERVER_IP-}" && -t 0 ]]; then
+    read -r -p "Enter SERVER_IP: " SERVER_IP || true
+  fi
+  [[ -n "${SERVER_IP-}" ]] || {
+    echo "SERVER_IP is required. Set it in $ENV_FILE or run this script interactively." >&2
     exit 1
   }
   set_env SERVER_IP "$SERVER_IP"
 fi
 
-for key in POSTGRES_PASSWORD NPM_DB_PASSWORD NPM_DB_ROOT_PASSWORD TURN_SHARED_SECRET; do
+for key in \
+  POSTGRES_PASSWORD \
+  NPM_DB_PASSWORD \
+  NPM_DB_ROOT_PASSWORD \
+  TURN_SHARED_SECRET \
+  SYNAPSE_MACAROON_SECRET \
+  SYNAPSE_FORM_SECRET \
+  SYNAPSE_REGISTRATION_SECRET; do
   prompt_or_generate "$key"
 done
 
@@ -98,10 +126,13 @@ for entry in \
   "NPM_VERSION=latest" \
   "MARIADB_VERSION=latest" \
   "COTURN_VERSION=latest" \
-  "SYNAPSE_ADMIN_VERSION=latest"; do
+  "KETESA_VERSION=latest" \
+  "NGINX_VERSION=alpine"; do
   key="${entry%%=*}"
   default="${entry#*=}"
   [[ -n "${!key-}" ]] || set_env "$key" "$default"
 done
+
+chmod 600 "$ENV_FILE"
 
 echo "Environment variables verified."
