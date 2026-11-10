@@ -7,6 +7,15 @@
 # generated runtime config
 config/generated/
 
+# runtime data and generated configuration copied by bootstrap
+/synapse-data/
+/postgres-data/
+/npm/
+/coturn/
+/element/
+/ketesa/
+/nginx/
+
 # docker and system noise
 *.log
 *.pid

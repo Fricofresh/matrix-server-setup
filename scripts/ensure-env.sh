@@ -18,7 +18,15 @@ set_env() {
   local quoted
   local tmp
 
-  quoted="$(printf '%q' "$value")"
+  # Single quotes are understood by both `source` and Docker Compose's .env
+  # parser, unlike bash's %q output (e.g. `foo\ bar`), which Compose reads
+  # literally. Reject the only characters that cannot be represented safely.
+  if [[ "$value" == *"'"* || "$value" == *$'\n'* ]]; then
+    echo "Value for $key must not contain single quotes or newlines." >&2
+    return 1
+  fi
+  quoted="'$value'"
+
   tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
 
   if ! ENV_KEY="$key" ENV_VALUE="$quoted" awk '
@@ -132,6 +140,11 @@ case "${COTURN_ENABLED:-false}" in
   *) coturn_on="false" ;;
 esac
 
+case "${NPM_ENABLED:-false}" in
+  [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) npm_on="true" ;;
+  *) npm_on="false" ;;
+esac
+
 if [[ -z "${SERVER_IP-}" ]]; then
   SERVER_IP=""
   server_ip_auto=""
@@ -189,25 +202,46 @@ elif [[ "$coturn_on" == "true" && -n "${SERVER_IP-}" ]] && ! is_public_ipv4 "$SE
   echo "Warning: SERVER_IP '$SERVER_IP' does not look like a public IPv4 address. Coturn's external-ip= should be the public IP reachable by TURN clients." >&2
 fi
 
+# NPM requires an external MySQL/MariaDB database. It is only needed when the
+# optional NPM profile is enabled, but the host must be configured explicitly
+# so we never silently point NPM at a non-existent bundled service.
+if [[ "$npm_on" == "true" && -z "${NPM_DB_HOST-}" ]]; then
+  if [[ -t 0 ]]; then
+    read -r -p "Enter NPM_DB_HOST (external MySQL/MariaDB host): " NPM_DB_HOST || true
+  fi
+  [[ -n "$NPM_DB_HOST" ]] || {
+    echo "NPM_DB_HOST is required when NPM_ENABLED=true. Set it in $ENV_FILE or run this script interactively." >&2
+    exit 1
+  }
+  set_env NPM_DB_HOST "$NPM_DB_HOST"
+fi
+
 for key in \
   POSTGRES_PASSWORD \
   NPM_DB_PASSWORD \
-  NPM_DB_ROOT_PASSWORD \
-  TURN_SHARED_SECRET \
   SYNAPSE_MACAROON_SECRET \
   SYNAPSE_FORM_SECRET \
   SYNAPSE_REGISTRATION_SECRET; do
   prompt_or_generate "$key"
 done
 
+# TURN_SHARED_SECRET is only rendered into turnserver.conf when Coturn is
+# enabled, so there is no need to generate an unused secret otherwise.
+if [[ "$coturn_on" == "true" ]]; then
+  prompt_or_generate TURN_SHARED_SECRET
+fi
+
 for entry in \
   "DEFAULT_TIMEZONE=UTC" \
   "COTURN_ENABLED=false" \
+  "NPM_ENABLED=false" \
+  "NPM_DB_PORT=3306" \
+  "NPM_DB_USER=npm" \
+  "NPM_DB_NAME=npm" \
   "SYNAPSE_VERSION=latest" \
   "POSTGRES_VERSION=latest" \
   "ELEMENT_VERSION=latest" \
   "NPM_VERSION=latest" \
-  "MARIADB_VERSION=latest" \
   "COTURN_VERSION=latest" \
   "KETESA_VERSION=latest" \
   "NGINX_VERSION=alpine"; do

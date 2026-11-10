@@ -68,10 +68,10 @@ is_public_ipv4() {
   second="${ip#*.}"
   second="${second%%.*}"
   if [[ "${ip%%.*}" == 172 ]]; then
-    (( second >= 16 && second <= 31 )) && return 1
+    (( 10#$second >= 16 && 10#$second <= 31 )) && return 1
   fi
   if [[ "${ip%%.*}" == 100 ]]; then
-    (( second >= 64 && second <= 127 )) && return 1
+    (( 10#$second >= 64 && 10#$second <= 127 )) && return 1
   fi
   return 0
 }
@@ -136,7 +136,7 @@ init_env() {
   printf '\n%b\n' "${cyan}Matrix Server Setup — guided configuration${reset}"
   info "Answer the questions below. Passwords and shared secrets are generated locally with a cryptographically secure random source."
 
-  local domain server_ip timezone detected_timezone detected_ip default_ip coturn_enabled answer npm_enabled
+  local domain server_ip timezone detected_timezone detected_ip default_ip coturn_enabled answer npm_enabled npm_db_host
   domain="$(prompt_nonempty 'Base domain (for example example.com)')"
 
   detected_ip="$(server_ip_default)"
@@ -187,6 +187,12 @@ init_env() {
     [yY] | [yY][eE][sS]) npm_enabled="true" ;;
   esac
 
+  npm_db_host=""
+  if [[ "$npm_enabled" == "true" ]]; then
+    info "NPM needs an external MySQL/MariaDB database. No database container is bundled in this stack."
+    npm_db_host="$(prompt_nonempty 'NPM database host (for example db.example.com)')"
+  fi
+
   umask 077
   cat >"$ENV_FILE" <<EOF
 DOMAIN=$domain
@@ -194,17 +200,22 @@ SERVER_IP=$server_ip
 DEFAULT_TIMEZONE=$timezone
 COTURN_ENABLED=$coturn_enabled
 NPM_ENABLED=$npm_enabled
+NPM_DB_HOST=$npm_db_host
+NPM_DB_PORT=3306
+NPM_DB_USER=npm
+NPM_DB_NAME=npm
 
 POSTGRES_PASSWORD=$(random_password)
 NPM_DB_PASSWORD=$(random_password)
-NPM_DB_ROOT_PASSWORD=$(random_password)
 TURN_SHARED_SECRET=$(random_secret)
+SYNAPSE_MACAROON_SECRET=$(random_secret)
+SYNAPSE_FORM_SECRET=$(random_secret)
+SYNAPSE_REGISTRATION_SECRET=$(random_secret)
 
 SYNAPSE_VERSION=v1.131.0
 POSTGRES_VERSION=16.4
 ELEMENT_VERSION=v1.11.92
 NPM_VERSION=2.12.3
-MARIADB_VERSION=11.4
 COTURN_VERSION=4.18.0
 KETESA_VERSION=latest
 NGINX_VERSION=alpine
@@ -282,8 +293,14 @@ up() {
   bootstrap
   validate
   if ! coturn_enabled; then
-    # Remove a Coturn container left over from a previous enabled run.
-    compose rm -sf coturn >/dev/null 2>&1 || true
+    # Remove a Coturn container left over from a previous enabled run. The
+    # service lives in the coturn profile, so the profile must be named even
+    # though it is not part of the active stack.
+    docker compose \
+      --project-directory "$ROOT_DIR" \
+      -f "$ROOT_DIR/docker-compose.yml" \
+      --profile coturn \
+      rm -sf coturn >/dev/null 2>&1 || true
   fi
   compose up -d --remove-orphans || {
     echo "Error: Failed to start containers. Stopping any running containers..." >&2
@@ -316,6 +333,7 @@ shell_synapse() {
 
 shell_npm() {
   require_env
+  npm_enabled || fail "NPM is disabled. Set NPM_ENABLED=true in .env first."
   compose exec npm /bin/bash
 }
 
@@ -351,8 +369,13 @@ install_stack() {
   validate
   info "Configuration is ready. Starting the Matrix stack..."
   up
-  success "Services started. Configure Nginx Proxy Manager at http://your-server-ip:81"
-  warn "Next: create NPM proxy hosts for matrix, web, and admin subdomains, then request Let's Encrypt certificates."
+  if npm_enabled; then
+    success "Services started. Configure Nginx Proxy Manager at http://your-server-ip:81"
+    warn "Next: create NPM proxy hosts for matrix, web, and admin subdomains, then request Let's Encrypt certificates."
+  else
+    success "Services started. NPM is disabled; use your existing reverse proxy."
+    info "See the README section 'Using an external reverse proxy' for the hostnames and internal ports."
+  fi
 }
 
 cmd="${1:-install}"

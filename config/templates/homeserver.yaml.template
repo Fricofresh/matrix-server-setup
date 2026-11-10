@@ -25,10 +25,9 @@ database:
 
 log_config: "/data/log.config"
 media_store_path: "/data/media_store"
-uploads_path: "/data/uploads"
 max_upload_size: "50M"
 
-signing_key: "/data/signing.key"
+signing_key_path: "/data/signing.key"
 macaroon_secret_key: "${SYNAPSE_MACAROON_SECRET}"
 form_secret: "${SYNAPSE_FORM_SECRET}"
 registration_shared_secret: "${SYNAPSE_REGISTRATION_SECRET}"

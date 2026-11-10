@@ -9,14 +9,14 @@ TEMPLATE_DIR="$ROOT_DIR/config/templates"
 OUT_DIR="$ROOT_DIR/config/generated"
 WELLKNOWN_DIR="$OUT_DIR/well-known/matrix"
 
-SYNAPSE_HOMESERVER_PATH="$ROOT_DIR/synapse-data/homeserver.yaml"  # Path to Synapse's homeserver configuration
-LOG_CONFIG_PATH="$ROOT_DIR/synapse-data/log.config"           # Path to Synapse logging configuration  
-SIGNING_KEY_PATH="$ROOT_DIR/synapse-data/signing.key"         # Path to Synapse signing key
-TURN_SERVER_CONFIG_PATH="$ROOT_DIR/coturn/turnserver.conf"  # Path to Coturn TURN server config (if enabled)
-ELEMENT_CONFIG_PATH="$ROOT_DIR/element/element-config.json"     # Path to Element client config
-KETESA_CONFIG_PATH="$ROOT_DIR/ketesa/ketesa-config.json"       # Path to Ketesa config
-WELLKNOWN_SERVER_PATH="$ROOT_DIR/nginx/well-known/server"
-WELLKNOWN_CLIENT_PATH="$ROOT_DIR/nginx/well-known/client"
+SYNAPSE_HOMESERVER_PATH="$ROOT_DIR/synapse-data/homeserver.yaml"
+LOG_CONFIG_PATH="$ROOT_DIR/synapse-data/log.config"
+SIGNING_KEY_PATH="$ROOT_DIR/synapse-data/signing.key"
+TURN_SERVER_CONFIG_PATH="$ROOT_DIR/coturn/turnserver.conf"
+ELEMENT_CONFIG_PATH="$ROOT_DIR/element/element-config.json"
+KETESA_CONFIG_PATH="$ROOT_DIR/ketesa/ketesa-config.json"
+WELLKNOWN_SERVER_PATH="$ROOT_DIR/nginx/well-known/matrix/server"
+WELLKNOWN_CLIENT_PATH="$ROOT_DIR/nginx/well-known/matrix/client"
 
 if [[ ! -f "$ENV_FILE" ]]; then
   if [[ ! -f "$ROOT_DIR/.env.example" ]]; then
@@ -42,11 +42,6 @@ chmod 755 "$OUT_DIR/well-known" "$WELLKNOWN_DIR"
 case "${COTURN_ENABLED:-false}" in
   [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) COTURN_ENABLED="true" ;;
   *) COTURN_ENABLED="false" ;;
-esac
-
-case "${NPM_ENABLED:-false}" in
-  [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) NPM_ENABLED="true" ;;
-  *) NPM_ENABLED="false" ;;
 esac
 
 RENDER_KEYS=(
@@ -104,7 +99,7 @@ render_template() {
   content="$(<"$template")"
 
   for key in "${RENDER_KEYS[@]}"; do
-    value="${!key}"
+    value="${!key-}"
     # Bash treats & and \ specially in ${var//pattern/replacement}.
     value="${value//\\/\\\\}"
     value="${value//&/\\&}"
@@ -142,6 +137,27 @@ set_coturn_owner() {
   fi
 }
 
+# Copy a generated file to the path that is bind-mounted into a container.
+# Unlike `cp --update=none`, this keeps the runtime configuration in sync with
+# the generated configuration. The signing key is handled separately because
+# it is the server identity and must never be regenerated accidentally.
+install_file() {
+  local src="$1"
+  local dest="$2"
+  local mode="$3"
+  local owner="${4:-}"
+
+  mkdir -p "$(dirname "$dest")"
+  # Docker creates a directory when a bind-mounted file does not exist yet.
+  if [[ -d "$dest" ]]; then
+    rm -rf "$dest"
+  fi
+  install -m "$mode" "$src" "$dest"
+  if [[ -n "$owner" && "${EUID}" -eq 0 ]]; then
+    chown "$owner" "$dest"
+  fi
+}
+
 # Keep the TURN settings in homeserver.yaml in sync with COTURN_ENABLED.
 set_homeserver_turn() {
   local file="$1"
@@ -172,6 +188,11 @@ render_template "$TEMPLATE_DIR/ketesa-config.json.template" "$OUT_DIR/ketesa-con
 render_template "$TEMPLATE_DIR/well-known-server.json.template" "$WELLKNOWN_DIR/server"
 render_template "$TEMPLATE_DIR/well-known-client.json.template" "$WELLKNOWN_DIR/client"
 
+# The runtime signing key is the server identity. Preserve it even when
+# config/generated is deleted and regenerated.
+if [[ -s "$SIGNING_KEY_PATH" ]]; then
+  install -m 600 "$SIGNING_KEY_PATH" "$OUT_DIR/signing.key"
+fi
 generate_signing_key "$OUT_DIR/signing.key"
 
 # Secret-bearing files: readable only by their owner.
@@ -214,25 +235,20 @@ if [[ "${EUID}" -ne 0 ]]; then
   fi
 fi
 
-mkdir -p "$(dirname "$SYNAPSE_HOMESERVER_PATH")"
-mkdir -p "$(dirname "$LOG_CONFIG_PATH")"
-mkdir -p "$(dirname "$SIGNING_KEY_PATH")"
-if [[ "$COTURN_ENABLED" == "true" ]]; then
-  mkdir -p "$(dirname "$TURN_SERVER_CONFIG_PATH")"
-fi
-mkdir -p "$(dirname "$ELEMENT_CONFIG_PATH")"
-mkdir -p "$(dirname "$KETESA_CONFIG_PATH")"
-mkdir -p "$(dirname "$WELLKNOWN_SERVER_PATH")"
-
-cp --update=none "$OUT_DIR/homeserver.yaml" "$SYNAPSE_HOMESERVER_PATH"
-cp --update=none "$OUT_DIR/log.config" "$LOG_CONFIG_PATH"
-cp --update=none "$OUT_DIR/signing.key" "$SIGNING_KEY_PATH"
+install_file "$OUT_DIR/homeserver.yaml" "$SYNAPSE_HOMESERVER_PATH" 600 "991:991"
+install_file "$OUT_DIR/log.config" "$LOG_CONFIG_PATH" 600 "991:991"
+install_file "$OUT_DIR/signing.key" "$SIGNING_KEY_PATH" 600 "991:991"
 if [[ "$COTURN_ENABLED" == "true" && -f "$OUT_DIR/turnserver.conf" ]]; then
-  cp --update=none "$OUT_DIR/turnserver.conf" "$TURN_SERVER_CONFIG_PATH"
+  install_file "$OUT_DIR/turnserver.conf" "$TURN_SERVER_CONFIG_PATH" 600 "65534:65534"
 fi
-cp --update=none "$OUT_DIR/element-config.json" "$ELEMENT_CONFIG_PATH"
-cp --update=none "$OUT_DIR/ketesa-config.json" "$KETESA_CONFIG_PATH"
-cp --update=none "$WELLKNOWN_DIR/server" "$WELLKNOWN_SERVER_PATH"
-cp --update=none "$WELLKNOWN_DIR/client" "$WELLKNOWN_CLIENT_PATH"
+install_file "$OUT_DIR/element-config.json" "$ELEMENT_CONFIG_PATH" 644
+install_file "$OUT_DIR/ketesa-config.json" "$KETESA_CONFIG_PATH" 644
+install_file "$WELLKNOWN_DIR/server" "$WELLKNOWN_SERVER_PATH" 644
+install_file "$WELLKNOWN_DIR/client" "$WELLKNOWN_CLIENT_PATH" 644
 
-echo "Generated config files in $OUT_DIR"
+# The nginx worker runs as a non-root user, so the mounted directories must be
+# traversable even though the files themselves are public.
+chmod 755 "$ROOT_DIR/element" "$ROOT_DIR/ketesa"
+chmod 755 "$ROOT_DIR/nginx/well-known" "$(dirname "$WELLKNOWN_SERVER_PATH")"
+
+echo "Generated config files in $OUT_DIR and copied them to the runtime paths."

@@ -22,15 +22,23 @@ case "${COTURN_ENABLED:-false}" in
   *) COTURN_ENABLED="false" ;;
 esac
 
+case "${NPM_ENABLED:-false}" in
+  [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) NPM_ENABLED="true" ;;
+  *) NPM_ENABLED="false" ;;
+esac
+
 required_vars=(
   DOMAIN
   POSTGRES_PASSWORD
-  NPM_DB_PASSWORD
-  NPM_DB_ROOT_PASSWORD
   SYNAPSE_MACAROON_SECRET
   SYNAPSE_FORM_SECRET
   SYNAPSE_REGISTRATION_SECRET
 )
+if [[ "$NPM_ENABLED" == "true" ]]; then
+  # NPM requires an external MySQL/MariaDB database; no database container is
+  # bundled in this stack.
+  required_vars+=(NPM_DB_HOST NPM_DB_PASSWORD)
+fi
 if [[ "$COTURN_ENABLED" == "true" ]]; then
   # SERVER_IP is expanded into external-ip= in turnserver.conf and must be the
   # public IPv4 address reachable by TURN clients.
@@ -55,6 +63,7 @@ if [[ -n "${SERVER_IP:-}" ]]; then
   done
   second_octet="${SERVER_IP#*.}"
   second_octet="${second_octet%%.*}"
+  second_octet=$((10#${second_octet}))
   case "$SERVER_IP" in
     0.* | 10.* | 127.* | 169.254.* | 192.168.*) private_ip="true" ;;
     172.*)
@@ -95,7 +104,7 @@ for path in "${generated_files[@]}"; do
   [[ -f "$path" ]] || fail "missing generated file: $path (run ./setup.sh bootstrap)"
 done
 
-for key in signing_key macaroon_secret_key form_secret registration_shared_secret; do
+for key in signing_key_path macaroon_secret_key form_secret registration_shared_secret; do
   grep -q "^${key}:" "$OUT_DIR/homeserver.yaml" || fail "homeserver.yaml is missing $key"
 done
 
@@ -105,6 +114,52 @@ if [[ "$COTURN_ENABLED" == "true" ]]; then
 else
   if grep -q "^turn_uris:" "$OUT_DIR/homeserver.yaml"; then
     fail "homeserver.yaml still contains TURN configuration but COTURN_ENABLED is false (run ./setup.sh bootstrap)"
+  fi
+fi
+
+# bootstrap copies the generated files to the paths that are actually mounted
+# into the containers. Validate those copies too, otherwise a stale runtime
+# file can make a healthy-looking validation pass.
+check_runtime_copy() {
+  local generated="$1"
+  local runtime="$2"
+
+  [[ -f "$runtime" ]] || fail "missing runtime file: $runtime (run ./setup.sh bootstrap)"
+  cmp -s "$generated" "$runtime" || fail "runtime file is out of date: $runtime (run ./setup.sh bootstrap)"
+}
+
+check_runtime_copy "$OUT_DIR/homeserver.yaml" "$ROOT_DIR/synapse-data/homeserver.yaml"
+check_runtime_copy "$OUT_DIR/log.config" "$ROOT_DIR/synapse-data/log.config"
+check_runtime_copy "$OUT_DIR/signing.key" "$ROOT_DIR/synapse-data/signing.key"
+check_runtime_copy "$OUT_DIR/element-config.json" "$ROOT_DIR/element/element-config.json"
+check_runtime_copy "$OUT_DIR/ketesa-config.json" "$ROOT_DIR/ketesa/ketesa-config.json"
+check_runtime_copy "$OUT_DIR/well-known/matrix/server" "$ROOT_DIR/nginx/well-known/matrix/server"
+check_runtime_copy "$OUT_DIR/well-known/matrix/client" "$ROOT_DIR/nginx/well-known/matrix/client"
+if [[ "$COTURN_ENABLED" == "true" ]]; then
+  check_runtime_copy "$OUT_DIR/turnserver.conf" "$ROOT_DIR/coturn/turnserver.conf"
+fi
+
+# The containers that serve the public files run as non-root users, so the
+# files must be world-readable and the well-known directories traversable.
+for path in \
+  "$ROOT_DIR/element/element-config.json" \
+  "$ROOT_DIR/ketesa/ketesa-config.json" \
+  "$ROOT_DIR/nginx/well-known/matrix/server" \
+  "$ROOT_DIR/nginx/well-known/matrix/client"; do
+  mode="$(stat -c '%a' "$path")"
+  (( (8#$mode & 004) != 0 )) || fail "$path is not world-readable (mode $mode; run ./setup.sh bootstrap as root)"
+done
+
+for path in "$ROOT_DIR/nginx/well-known" "$ROOT_DIR/nginx/well-known/matrix"; do
+  mode="$(stat -c '%a' "$path")"
+  (( (8#$mode & 001) != 0 )) || fail "$path is not world-executable (mode $mode; run ./setup.sh bootstrap as root)"
+done
+
+if [[ "$COTURN_ENABLED" == "true" ]]; then
+  coturn_mode="$(stat -c '%a' "$ROOT_DIR/coturn/turnserver.conf")"
+  coturn_owner="$(stat -c '%u' "$ROOT_DIR/coturn/turnserver.conf")"
+  if [[ "$coturn_owner" != "65534" ]] && (( (8#$coturn_mode & 004) == 0 )); then
+    fail "coturn/turnserver.conf is not readable by the Coturn user (owner $coturn_owner, mode $coturn_mode; run ./setup.sh bootstrap as root)"
   fi
 fi
 
