@@ -47,6 +47,9 @@ services:
       POSTGRES_DB: synapse
       POSTGRES_USER: synapse
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD}
+      # Synapse refuses to start unless the database uses the C collation.
+      # This only applies when PostgreSQL initialises a fresh data directory.
+      POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
     volumes:
       - ./postgres-data:/var/lib/postgresql/data
     healthcheck:

@@ -114,14 +114,26 @@ render_template() {
 
 generate_signing_key() {
   local path="$1"
-  local seed
+  local seed key_id algorithm existing_id existing_seed tmp
 
   if [[ -s "$path" ]]; then
+    # Synapse expects "<algorithm> <key id> <seed>". Older versions of this
+    # script wrote only "<algorithm> <seed>", so repair that format in place
+    # while keeping the existing seed (the actual server identity).
+    read -r algorithm existing_id existing_seed <"$path" || true
+    if [[ "$algorithm" == "ed25519" && -n "$existing_id" && -z "$existing_seed" ]]; then
+      key_id="a_$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+      tmp="${path}.tmp"
+      printf 'ed25519 %s %s\n' "$key_id" "$existing_id" >"$tmp"
+      chmod 600 "$tmp"
+      mv -f "$tmp" "$path"
+    fi
     return
   fi
 
   seed="$(dd if=/dev/urandom bs=32 count=1 2>/dev/null | base64 | tr -d '\n=')"
-  printf 'ed25519 %s\n' "$seed" >"$path"
+  key_id="a_$(od -An -N4 -tx1 /dev/urandom | tr -d ' \n')"
+  printf 'ed25519 %s %s\n' "$key_id" "$seed" >"$path"
 }
 
 set_synapse_owner() {

@@ -104,6 +104,17 @@ for path in "${generated_files[@]}"; do
   [[ -f "$path" ]] || fail "missing generated file: $path (run ./setup.sh bootstrap)"
 done
 
+# Synapse requires exactly "<algorithm> <key id> <seed>" on the signing key
+# line. Fail early instead of letting Synapse crash at startup.
+signing_key_fields=()
+read -r -a signing_key_fields <"$OUT_DIR/signing.key" || true
+if [[ ${#signing_key_fields[@]} -ne 3 ||
+  "${signing_key_fields[0]}" != "ed25519" ||
+  -z "${signing_key_fields[1]}" ||
+  -z "${signing_key_fields[2]}" ]]; then
+  fail "signing.key has an invalid format (expected 'ed25519 <key id> <seed>'; run ./setup.sh bootstrap)"
+fi
+
 for key in signing_key_path macaroon_secret_key form_secret registration_shared_secret; do
   grep -q "^${key}:" "$OUT_DIR/homeserver.yaml" || fail "homeserver.yaml is missing $key"
 done

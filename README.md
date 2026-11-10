@@ -383,6 +383,27 @@ Important paths:
 
 Copy the project directory or these paths with a tool that preserves permissions and ownership (for example `rsync -a` or `tar`). The Synapse files are owned by UID 991, and the signing key must be kept: replacing it changes the server identity.
 
+## Troubleshooting
+
+### Synapse fails with "Database has incorrect collation"
+
+Synapse requires PostgreSQL to use the `C` collation, but PostgreSQL only
+applies the locale when it initialises the data directory. If `postgres-data/`
+was created before the `POSTGRES_INITDB_ARGS` setting was added to
+`docker-compose.yml`, it stays on the old locale.
+
+For a fresh installation without data, recreate the database directory:
+
+```bash
+sudo ./setup.sh down
+sudo rm -rf postgres-data
+sudo ./setup.sh up
+```
+
+This deletes all Matrix data. If the server already contains data, dump the
+database first, recreate it with `LC_COLLATE='C' LC_CTYPE='C'`, and restore the
+dump instead.
+
 ## Useful Docker commands
 
 ```bash
