@@ -9,6 +9,15 @@ TEMPLATE_DIR="$ROOT_DIR/config/templates"
 OUT_DIR="$ROOT_DIR/config/generated"
 WELLKNOWN_DIR="$OUT_DIR/well-known/matrix"
 
+SYNAPSE_HOMESERVER_PATH="$ROOT_DIR/synapse-data/homeserver.yaml"  # Path to Synapse's homeserver configuration
+LOG_CONFIG_PATH="$ROOT_DIR/synapse-data/log.config"           # Path to Synapse logging configuration  
+SIGNING_KEY_PATH="$ROOT_DIR/synapse-data/signing.key"         # Path to Synapse signing key
+TURN_SERVER_CONFIG_PATH="$ROOT_DIR/coturn/turnserver.conf"  # Path to Coturn TURN server config (if enabled)
+ELEMENT_CONFIG_PATH="$ROOT_DIR/element/element-config.json"     # Path to Element client config
+KETESA_CONFIG_PATH="$ROOT_DIR/ketesa/ketesa-config.json"       # Path to Ketesa config
+WELLKNOWN_SERVER_PATH="$ROOT_DIR/nginx/well-known/server"
+WELLKNOWN_CLIENT_PATH="$ROOT_DIR/nginx/well-known/client"
+
 if [[ ! -f "$ENV_FILE" ]]; then
   if [[ ! -f "$ROOT_DIR/.env.example" ]]; then
     echo "Missing .env and .env.example. Cannot generate a configuration." >&2
@@ -204,5 +213,26 @@ if [[ "${EUID}" -ne 0 ]]; then
     echo "Warning: run as root so the Synapse config can be owned by its container user." >&2
   fi
 fi
+
+mkdir -p "$(dirname "$SYNAPSE_HOMESERVER_PATH")"
+mkdir -p "$(dirname "$LOG_CONFIG_PATH")"
+mkdir -p "$(dirname "$SIGNING_KEY_PATH")"
+if [[ "$COTURN_ENABLED" == "true" ]]; then
+  mkdir -p "$(dirname "$TURN_SERVER_CONFIG_PATH")"
+fi
+mkdir -p "$(dirname "$ELEMENT_CONFIG_PATH")"
+mkdir -p "$(dirname "$KETESA_CONFIG_PATH")"
+mkdir -p "$(dirname "$WELLKNOWN_SERVER_PATH")"
+
+cp --update=none "$OUT_DIR/homeserver.yaml" "$SYNAPSE_HOMESERVER_PATH"
+cp --update=none "$OUT_DIR/log.config" "$LOG_CONFIG_PATH"
+cp --update=none "$OUT_DIR/signing.key" "$SIGNING_KEY_PATH"
+if [[ "$COTURN_ENABLED" == "true" && -f "$OUT_DIR/turnserver.conf" ]]; then
+  cp --update=none "$OUT_DIR/turnserver.conf" "$TURN_SERVER_CONFIG_PATH"
+fi
+cp --update=none "$OUT_DIR/element-config.json" "$ELEMENT_CONFIG_PATH"
+cp --update=none "$OUT_DIR/ketesa-config.json" "$KETESA_CONFIG_PATH"
+cp --update=none "$WELLKNOWN_DIR/server" "$WELLKNOWN_SERVER_PATH"
+cp --update=none "$WELLKNOWN_DIR/client" "$WELLKNOWN_CLIENT_PATH"
 
 echo "Generated config files in $OUT_DIR"
