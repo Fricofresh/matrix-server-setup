@@ -130,7 +130,7 @@ dig +short _matrix-fed._tcp.DOMAIN SRV   # only if you created the SRV record
 ## Quick start
 
 1. Clone the repository.
-2. Optionally copy `.env.example` to `.env` and set `DOMAIN` and `SERVER_IP` (bootstrap creates `.env` automatically if it is missing).
+2. Optionally copy `.env.example` to `.env` and set `DOMAIN` and `SERVER_IP` (bootstrap creates `.env` automatically if it is missing). `SERVER_IP` is only required when Coturn is enabled; otherwise it is an optional hint for the DNS A records.
 3. Run the guided setup:
 
 ```bash
@@ -174,6 +174,8 @@ The main variables are defined in `.env`:
 
 ```dotenv
 DOMAIN=example.com
+# Only required when COTURN_ENABLED=true (expanded into external-ip= in
+# turnserver.conf); otherwise an optional hint for the DNS A records.
 SERVER_IP=your-server-ip
 DEFAULT_TIMEZONE=UTC
 COTURN_ENABLED=false

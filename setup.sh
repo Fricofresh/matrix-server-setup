@@ -56,10 +56,38 @@ random_password() {
   random_secret | cut -c1-40
 }
 
-server_ip_default() {
-  if command -v hostname >/dev/null 2>&1; then
-    hostname -I 2>/dev/null | awk '{print $1}'
+is_public_ipv4() {
+  local ip="$1" second
+  [[ "$ip" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 2
+  for second in "${BASH_REMATCH[@]:1}"; do
+    (( 10#$second <= 255 )) || return 2
+  done
+  case "$ip" in
+    0.* | 10.* | 127.* | 169.254.* | 192.168.*) return 1 ;;
+  esac
+  second="${ip#*.}"
+  second="${second%%.*}"
+  if [[ "${ip%%.*}" == 172 ]]; then
+    (( second >= 16 && second <= 31 )) && return 1
   fi
+  if [[ "${ip%%.*}" == 100 ]]; then
+    (( second >= 64 && second <= 127 )) && return 1
+  fi
+  return 0
+}
+
+server_ip_default() {
+  local detected=""
+
+  if command -v ip >/dev/null 2>&1; then
+    detected="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
+  fi
+
+  if [ -z "$detected" ] && command -v hostname >/dev/null 2>&1; then
+    detected="$(hostname -I 2>/dev/null | awk '{print $1}')"
+  fi
+
+  printf '%s\n' "$detected"
 }
 
 server_timezone_default() {
@@ -108,9 +136,38 @@ init_env() {
   printf '\n%b\n' "${cyan}Matrix Server Setup — guided configuration${reset}"
   info "Answer the questions below. Passwords and shared secrets are generated locally with a cryptographically secure random source."
 
-  local domain server_ip timezone detected_timezone coturn_enabled answer
+  local domain server_ip timezone detected_timezone detected_ip default_ip coturn_enabled answer npm_enabled
   domain="$(prompt_nonempty 'Base domain (for example example.com)')"
-  server_ip="$(prompt_nonempty 'Public server IP' "$(server_ip_default)")"
+
+  detected_ip="$(server_ip_default)"
+  default_ip="$detected_ip"
+
+  # Coturn decides whether the public IP is mandatory: external-ip= in
+  # turnserver.conf must be the public IPv4 reachable by TURN clients.
+  coturn_enabled="false"
+  answer=""
+  if [[ -t 0 ]]; then
+    read -r -p "Enable Coturn (STUN/TURN relay for voice and video)? [y/N]: " answer || true
+  fi
+  case "$answer" in
+    [yY] | [yY][eE][sS]) coturn_enabled="true" ;;
+  esac
+
+  if [[ "$coturn_enabled" == "true" ]]; then
+    if [[ -n "$default_ip" ]] && ! is_public_ipv4 "$default_ip"; then
+      warn "Detected '$default_ip' is not a public IPv4 address. On a server behind NAT, 'ip route get 1.1.1.1' returns the internal IP; enter the public one."
+      default_ip=""
+    fi
+    server_ip="$(prompt_nonempty 'Public server IP (used for Coturn and the DNS A records)' "$default_ip")"
+  else
+    info "SERVER_IP is needed for Coturn/TURN and the DNS A records; it is optional while Coturn is disabled."
+    read -r -p "Public server IP [${default_ip:-none}, Enter = ${default_ip:+$default_ip}]: " server_ip || true
+    server_ip="${server_ip:-$default_ip}"
+  fi
+
+  if [[ -n "$server_ip" ]] && ! is_public_ipv4 "$server_ip"; then
+    warn "SERVER_IP '$server_ip' does not look like a public IPv4 address. External TURN clients need the public IP of the server."
+  fi
 
   detected_timezone="$(server_timezone_default)"
   info "Detected server timezone: $detected_timezone"
@@ -120,15 +177,6 @@ init_env() {
   if [ -d /usr/share/zoneinfo ] && [ ! -e "/usr/share/zoneinfo/$timezone" ]; then
     warn "Timezone '$timezone' was not found in /usr/share/zoneinfo; containers may fall back to UTC."
   fi
-
-  coturn_enabled="false"
-  answer=""
-  if [[ -t 0 ]]; then
-    read -r -p "Enable Coturn (STUN/TURN relay for voice and video)? [y/N]: " answer || true
-  fi
-  case "$answer" in
-    [yY] | [yY][eE][sS]) coturn_enabled="true" ;;
-  esac
 
   npm_enabled="false"
   answer=""

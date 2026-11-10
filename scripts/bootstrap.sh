@@ -42,13 +42,21 @@ esac
 
 RENDER_KEYS=(
   DOMAIN
-  SERVER_IP
   POSTGRES_PASSWORD
   TURN_SHARED_SECRET
   SYNAPSE_MACAROON_SECRET
   SYNAPSE_FORM_SECRET
   SYNAPSE_REGISTRATION_SECRET
 )
+
+# SERVER_IP is only expanded into turnserver.conf, so it is required and
+# rendered only when Coturn (STUN/TURN) is enabled. Keeping it out of the key
+# list lets the rest of the config render without a SERVER_IP value.
+if [[ "$COTURN_ENABLED" == "true" ]]; then
+  RENDER_KEYS+=(
+    SERVER_IP
+  )
+fi
 
 for key in "${RENDER_KEYS[@]}"; do
   if [[ "$key" == "TURN_SHARED_SECRET" && "$COTURN_ENABLED" != "true" ]]; then

@@ -24,7 +24,6 @@ esac
 
 required_vars=(
   DOMAIN
-  SERVER_IP
   POSTGRES_PASSWORD
   NPM_DB_PASSWORD
   NPM_DB_ROOT_PASSWORD
@@ -33,7 +32,9 @@ required_vars=(
   SYNAPSE_REGISTRATION_SECRET
 )
 if [[ "$COTURN_ENABLED" == "true" ]]; then
-  required_vars+=(TURN_SHARED_SECRET)
+  # SERVER_IP is expanded into external-ip= in turnserver.conf and must be the
+  # public IPv4 address reachable by TURN clients.
+  required_vars+=(SERVER_IP TURN_SHARED_SECRET)
 fi
 
 for var in "${required_vars[@]}"; do
@@ -42,6 +43,35 @@ for var in "${required_vars[@]}"; do
 done
 
 [[ "$DOMAIN" != "example.com" ]] || fail "DOMAIN is still set to example.com"
+
+# SERVER_IP is optional when Coturn is disabled, but if it is set it should be
+# a usable address; when Coturn is enabled it feeds external-ip= directly.
+if [[ -n "${SERVER_IP:-}" ]]; then
+  if [[ ! "$SERVER_IP" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]]; then
+    fail "SERVER_IP '$SERVER_IP' is not a valid IPv4 address"
+  fi
+  for octet in "${BASH_REMATCH[@]:1}"; do
+    (( 10#$octet <= 255 )) || fail "SERVER_IP '$SERVER_IP' is not a valid IPv4 address"
+  done
+  second_octet="${SERVER_IP#*.}"
+  second_octet="${second_octet%%.*}"
+  case "$SERVER_IP" in
+    0.* | 10.* | 127.* | 169.254.* | 192.168.*) private_ip="true" ;;
+    172.*)
+      (( second_octet >= 16 && second_octet <= 31 )) && private_ip="true"
+      ;;
+    100.*)
+      (( second_octet >= 64 && second_octet <= 127 )) && private_ip="true"
+      ;;
+  esac
+  if [[ "${private_ip:-false}" == "true" ]]; then
+    if [[ "$COTURN_ENABLED" == "true" ]]; then
+      echo "Warning: SERVER_IP '$SERVER_IP' does not look like a public IPv4 address. Coturn's external-ip= should be the public IP reachable by TURN clients." >&2
+    else
+      echo "Note: SERVER_IP '$SERVER_IP' is a private address; it is only used as a documentation hint while Coturn is disabled." >&2
+    fi
+  fi
+fi
 
 env_perms="$(stat -c '%a' "$ENV_FILE")"
 if (( (8#$env_perms & 077) != 0 )); then

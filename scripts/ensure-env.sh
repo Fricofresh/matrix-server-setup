@@ -68,6 +68,39 @@ prompt_or_generate() {
   set_env "$key" "$value"
 }
 
+is_valid_ipv4() {
+  local ip="$1" octet
+  [[ "$ip" =~ ^([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})\.([0-9]{1,3})$ ]] || return 1
+  for octet in "${BASH_REMATCH[@]:1}"; do
+    (( 10#$octet <= 255 )) || return 1
+  done
+  return 0
+}
+
+is_public_ipv4() {
+  local ip="$1" second="${1#*.}"
+  is_valid_ipv4 "$ip" || return 1
+  case "$ip" in
+    0.* | 10.* | 127.* | 169.254.* | 192.168.*) return 1 ;;
+  esac
+  second="${second%%.*}"
+  case "$second" in
+    # 172.16.0.0/12 (private)
+    16 | 17 | 18 | 19 | 20 | 21 | 22 | 23 | 24 | 25 | 26 | 27 | 28 | 29 | 30 | 31)
+      [[ "${ip%%.*}" == 172 ]] && return 1
+      ;;
+    # 100.64.0.0/10 (carrier-grade NAT, RFC 6598)
+    64 | 65 | 66 | 67 | 68 | 69 | 70 | 71 | 72 | 73 | 74 | 75 | 76 | 77 | 78 | 79 | \
+    80 | 81 | 82 | 83 | 84 | 85 | 86 | 87 | 88 | 89 | 90 | 91 | 92 | 93 | 94 | 95 | \
+    96 | 97 | 98 | 99 | 100 | 101 | 102 | 103 | 104 | 105 | 106 | 107 | 108 | 109 | \
+    110 | 111 | 112 | 113 | 114 | 115 | 116 | 117 | 118 | 119 | 120 | 121 | 122 | \
+    123 | 124 | 125 | 126 | 127)
+      [[ "${ip%%.*}" == 100 ]] && return 1
+      ;;
+  esac
+  return 0
+}
+
 if [[ ! -f "$ENV_FILE" ]]; then
   touch "$ENV_FILE"
   chmod 600 "$ENV_FILE"
@@ -90,21 +123,70 @@ if [[ -z "${DOMAIN-}" || "$DOMAIN" == "example.com" ]]; then
   set_env DOMAIN "$DOMAIN"
 fi
 
+# SERVER_IP is only consumed by Coturn (external-ip= in turnserver.conf) and
+# referenced in the README while setting up the DNS A records. The rest of the
+# stack is reached via domain names through the reverse proxy, so it is only
+# required when Coturn (STUN/TURN) is enabled.
+case "${COTURN_ENABLED:-false}" in
+  [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) coturn_on="true" ;;
+  *) coturn_on="false" ;;
+esac
+
 if [[ -z "${SERVER_IP-}" ]]; then
+  SERVER_IP=""
+  server_ip_auto=""
   if command -v ip >/dev/null 2>&1; then
     SERVER_IP="$(ip -4 route get 1.1.1.1 2>/dev/null | awk '{for (i = 1; i <= NF; i++) if ($i == "src") { print $(i + 1); exit }}')"
   fi
-  if [[ -z "${SERVER_IP-}" ]]; then
+  if [[ -z "$SERVER_IP" ]]; then
     SERVER_IP="$(hostname -I 2>/dev/null | awk '{print $1}')"
   fi
-  if [[ -z "${SERVER_IP-}" && -t 0 ]]; then
-    read -r -p "Enter SERVER_IP: " SERVER_IP || true
+  [[ -n "$SERVER_IP" ]] && server_ip_auto="1"
+
+  if [[ -n "$SERVER_IP" ]] && ! is_public_ipv4 "$SERVER_IP"; then
+    echo "Note: auto-detected SERVER_IP '$SERVER_IP' does not look like a public IPv4 address. On a server behind NAT this is the internal IP; TURN clients need the public one." >&2
   fi
-  [[ -n "${SERVER_IP-}" ]] || {
-    echo "SERVER_IP is required. Set it in $ENV_FILE or run this script interactively." >&2
+
+  # Re-prompt when the detected address is unusable for TURN or nothing was
+  # detected at all.
+  if [[ -z "$SERVER_IP" ]] || {
+    [[ "$coturn_on" == "true" ]] && ! is_public_ipv4 "$SERVER_IP"
+  }; then
+    if [[ -t 0 ]]; then
+      server_ip_input=""
+      read -r -p "Enter SERVER_IP (public IPv4 of this server): " server_ip_input || true
+      if [[ -n "$server_ip_input" ]]; then
+        SERVER_IP="$server_ip_input"
+        server_ip_auto=""
+      fi
+    fi
+  fi
+
+  if [[ -z "$SERVER_IP" ]]; then
+    if [[ "$coturn_on" == "true" ]]; then
+      echo "SERVER_IP is required when COTURN_ENABLED=true. Set it in $ENV_FILE or run this script interactively." >&2
+      exit 1
+    fi
+    echo "Note: SERVER_IP is not set. It is only needed for Coturn/TURN and the DNS A records described in the README." >&2
+  else
+    # Never silently feed an auto-detected private IP to Coturn: external-ip=
+    # must be the public address that TURN clients reach.
+    if [[ "$coturn_on" == "true" && -n "$server_ip_auto" ]] && ! is_public_ipv4 "$SERVER_IP"; then
+      echo "SERVER_IP '$SERVER_IP' was auto-detected and is not a public IPv4 address. With COTURN_ENABLED=true, external-ip= must be the public IP; set SERVER_IP=<public ip> explicitly in $ENV_FILE and re-run." >&2
+      exit 1
+    fi
+    set_env SERVER_IP "$SERVER_IP"
+  fi
+fi
+
+if [[ -n "${SERVER_IP-}" ]] && ! is_valid_ipv4 "$SERVER_IP"; then
+  echo "Warning: SERVER_IP '$SERVER_IP' is not a valid IPv4 address." >&2
+  if [[ "$coturn_on" == "true" ]]; then
+    echo "SERVER_IP is used verbatim as external-ip= in turnserver.conf and must be a valid IPv4 address." >&2
     exit 1
-  }
-  set_env SERVER_IP "$SERVER_IP"
+  fi
+elif [[ "$coturn_on" == "true" && -n "${SERVER_IP-}" ]] && ! is_public_ipv4 "$SERVER_IP"; then
+  echo "Warning: SERVER_IP '$SERVER_IP' does not look like a public IPv4 address. Coturn's external-ip= should be the public IP reachable by TURN clients." >&2
 fi
 
 for key in \
