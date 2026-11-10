@@ -25,5 +25,6 @@ jobs:
       - name: Validate Compose configuration
         run: |
           docker compose --env-file .env.example config -q
+          docker compose --env-file .env.example -f docker-compose.yml -f config/compose/external-proxy.override.yml config -q
           docker compose --env-file .env.example --profile npm config -q
           docker compose --env-file .env.example --profile coturn config -q

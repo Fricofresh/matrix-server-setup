@@ -55,6 +55,24 @@ set_env() {
   mv -f "$tmp" "$ENV_FILE"
 }
 
+remove_env() {
+  local key="$1"
+  local tmp
+
+  tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
+
+  if ! ENV_KEY="$key" awk '
+    BEGIN { key = ENVIRON["ENV_KEY"] }
+    index($0, key "=") != 1 { print }
+  ' "$ENV_FILE" >"$tmp"; then
+    rm -f "$tmp"
+    return 1
+  fi
+
+  chmod 600 "$tmp"
+  mv -f "$tmp" "$ENV_FILE"
+}
+
 prompt_or_generate() {
   local key="$1"
   local current="${!key-}"
@@ -144,6 +162,10 @@ case "${NPM_ENABLED:-false}" in
   [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) npm_on="true" ;;
   *) npm_on="false" ;;
 esac
+
+# Older versions stored a COMPOSE_FILE list in .env. Remove it so Compose uses
+# its normal lookup and auto-loads docker-compose.override.yml when present.
+remove_env COMPOSE_FILE
 
 if [[ -z "${SERVER_IP-}" ]]; then
   SERVER_IP=""
@@ -238,6 +260,9 @@ for entry in \
   "NPM_DB_PORT=3306" \
   "NPM_DB_USER=npm" \
   "NPM_DB_NAME=npm" \
+  "ELEMENT_PORT=8081" \
+  "KETESA_PORT=8082" \
+  "WELLKNOWN_PORT=8083" \
   "SYNAPSE_VERSION=latest" \
   "POSTGRES_VERSION=latest" \
   "ELEMENT_VERSION=latest" \

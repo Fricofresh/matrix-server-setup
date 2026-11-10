@@ -7,6 +7,8 @@ fi
 
 ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="$ROOT_DIR/.env"
+EXTERNAL_PROXY_SOURCE="$ROOT_DIR/config/compose/external-proxy.override.yml"
+EXTERNAL_PROXY_OVERRIDE="$ROOT_DIR/docker-compose.override.yml"
 
 red='\033[0;31m'
 green='\033[0;32m'
@@ -205,6 +207,12 @@ NPM_DB_PORT=3306
 NPM_DB_USER=npm
 NPM_DB_NAME=npm
 
+# Used when NPM is disabled so an external reverse proxy can reach the
+# web client, admin UI, and well-known files on localhost.
+ELEMENT_PORT=8081
+KETESA_PORT=8082
+WELLKNOWN_PORT=8083
+
 POSTGRES_PASSWORD=$(random_password)
 NPM_DB_PASSWORD=$(random_password)
 TURN_SHARED_SECRET=$(random_secret)
@@ -222,6 +230,7 @@ NGINX_VERSION=alpine
 EOF
 
   chmod 600 "$ENV_FILE"
+  sync_external_proxy_override
   success "Created $ENV_FILE with generated secrets."
   if [[ "$coturn_enabled" != "true" ]]; then
     info "Coturn is disabled. Voice and video may not work across restrictive networks."
@@ -256,12 +265,30 @@ npm_enabled() {
   esac
 }
 
+# Docker Compose automatically loads docker-compose.override.yml. Keep that
+# file in sync with NPM_ENABLED so plain `docker compose up` works:
+# present when NPM is disabled, absent when NPM is enabled.
+sync_external_proxy_override() {
+  if npm_enabled; then
+    rm -f "$EXTERNAL_PROXY_OVERRIDE"
+  else
+    [[ -f "$EXTERNAL_PROXY_SOURCE" ]] || fail "Missing $EXTERNAL_PROXY_SOURCE"
+    install -m 644 "$EXTERNAL_PROXY_SOURCE" "$EXTERNAL_PROXY_OVERRIDE"
+  fi
+}
+
 compose() {
   local args=(
     docker compose
     --project-directory "$ROOT_DIR"
     -f "$ROOT_DIR/docker-compose.yml"
   )
+
+  # An explicit -f disables Compose's automatic override loading, so add the
+  # generated override ourselves when NPM is disabled.
+  if ! npm_enabled && [[ -f "$EXTERNAL_PROXY_OVERRIDE" ]]; then
+    args+=(-f "$EXTERNAL_PROXY_OVERRIDE")
+  fi
 
   if coturn_enabled; then
     args+=(--profile coturn)
@@ -277,6 +304,7 @@ compose() {
 
 bootstrap() {
   "$ROOT_DIR/scripts/bootstrap.sh"
+  sync_external_proxy_override
 }
 
 validate() {
@@ -286,6 +314,7 @@ validate() {
 
 check() {
   require_env
+  sync_external_proxy_override
   "$ROOT_DIR/scripts/check-compose.sh"
 }
 
@@ -296,11 +325,15 @@ up() {
     # Remove a Coturn container left over from a previous enabled run. The
     # service lives in the coturn profile, so the profile must be named even
     # though it is not part of the active stack.
-    docker compose \
-      --project-directory "$ROOT_DIR" \
-      -f "$ROOT_DIR/docker-compose.yml" \
-      --profile coturn \
-      rm -sf coturn >/dev/null 2>&1 || true
+    local compose_args=(
+      docker compose
+      --project-directory "$ROOT_DIR"
+      -f "$ROOT_DIR/docker-compose.yml"
+    )
+    if ! npm_enabled && [[ -f "$EXTERNAL_PROXY_OVERRIDE" ]]; then
+      compose_args+=(-f "$EXTERNAL_PROXY_OVERRIDE")
+    fi
+    "${compose_args[@]}" --profile coturn rm -sf coturn >/dev/null 2>&1 || true
   fi
   compose up -d --remove-orphans || {
     echo "Error: Failed to start containers. Stopping any running containers..." >&2

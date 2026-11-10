@@ -192,6 +192,11 @@ NPM_DB_PORT=3306
 NPM_DB_USER=npm
 NPM_DB_NAME=npm
 
+# Localhost ports used when NPM is disabled.
+ELEMENT_PORT=8081
+KETESA_PORT=8082
+WELLKNOWN_PORT=8083
+
 POSTGRES_PASSWORD=change-me
 NPM_DB_PASSWORD=change-me
 # Only used when COTURN_ENABLED=true.
@@ -212,6 +217,8 @@ NGINX_VERSION=alpine
 `change-me` values are replaced with random secrets by `bootstrap`. `.env` is written with mode `600`. `TURN_SHARED_SECRET` is only required and only rendered into the configuration when `COTURN_ENABLED=true`; the guided setup asks before enabling Coturn and defaults to No.
 
 When `NPM_ENABLED=true`, `NPM_DB_HOST` is required. Create the database and user (`NPM_DB_NAME`, `NPM_DB_USER`, `NPM_DB_PASSWORD`) on that server before starting the stack. The database server does not need to be on the Docker host, but it must be reachable from the `npm` container.
+
+When `NPM_ENABLED=false`, `setup.sh` generates `docker-compose.override.yml` from `config/compose/external-proxy.override.yml`. That override publishes Element, Ketesa, and the well-known service on `127.0.0.1` using `ELEMENT_PORT`, `KETESA_PORT`, and `WELLKNOWN_PORT`. Docker Compose loads `docker-compose.override.yml` automatically, so plain `docker compose up` works. When NPM is enabled, `setup.sh` removes the override.
 
 `DEFAULT_TIMEZONE` must be an IANA time zone name such as `Europe/Berlin` or `America/New_York`. The guided installer detects the host's time zone and uses it as the prompt default, but it always asks before writing the value. Avoid POSIX offset strings such as `GMT+2`: glibc and Docker interpret them with the opposite sign (`GMT+2` means UTC-2).
 
@@ -259,11 +266,21 @@ Route these hostnames to the Matrix services:
 | `web.DOMAIN` | `127.0.0.1:8081` | Element Web |
 | `admin.DOMAIN` | `127.0.0.1:8082` | Ketesa admin UI |
 
-Synapse is always published on `127.0.0.1:8008`. The other services are only reachable inside the Compose network by default. To expose them to a reverse proxy running directly on the host, uncomment the `ports:` entries for `element`, `ketesa`, and `well-known` in `docker-compose.yml`, then run `./setup.sh up`.
+When `NPM_ENABLED` is not `true`, `setup.sh` generates `docker-compose.override.yml` from `config/compose/external-proxy.override.yml`. Docker Compose automatically loads that file, so after running `./setup.sh` once you can start the stack with just `docker compose up -d`. The override publishes Element, Ketesa, and the well-known service on localhost. Synapse is always published on `127.0.0.1:8008`.
 
-If the reverse proxy itself runs in a container on the same Docker host, attach it to the Compose network instead (named `matrix_matrix` by default) and forward to `well-known:80`, `synapse:8008`, `element:80`, and `ketesa:8080`. No published ports are needed in that case.
+The localhost ports are configurable in `.env` if they conflict with something else:
+
+| Variable | Default | Service |
+| --- | --- | --- |
+| `WELLKNOWN_PORT` | `8083` | `well-known` |
+| `ELEMENT_PORT` | `8081` | Element Web |
+| `KETESA_PORT` | `8082` | Ketesa admin UI |
+
+If the reverse proxy itself runs in a container on the same Docker host, you can attach it to the Compose network instead (named `matrix_matrix` by default) and forward to `well-known:80`, `synapse:8008`, `element:80`, and `ketesa:8080`.
 
 Keep the published ports bound to `127.0.0.1` so they are not reachable from the internet. The well-known service sends `Content-Type: application/json` and `Access-Control-Allow-Origin: *`; make sure your proxy preserves those response headers.
+
+Because Docker Compose auto-loads `docker-compose.override.yml`, plain `docker compose up` works from the project root without extra `-f` flags. If you enable NPM later, run `./setup.sh bootstrap` (or `./setup.sh up`) so the override is removed. When NPM is enabled, use `./setup.sh up` because NPM runs behind a Compose profile.
 
 ## Services
 

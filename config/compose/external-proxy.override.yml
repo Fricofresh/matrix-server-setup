@@ -1,0 +1,24 @@
+# Source for docker-compose.override.yml.
+#
+# setup.sh copies this file to the project root when NPM_ENABLED is not true.
+# Docker Compose automatically loads docker-compose.override.yml, so plain
+# `docker compose up` publishes these localhost-only ports:
+#
+#   DOMAIN        -> 127.0.0.1:${WELLKNOWN_PORT:-8083}
+#   web.DOMAIN    -> 127.0.0.1:${ELEMENT_PORT:-8081}
+#   admin.DOMAIN  -> 127.0.0.1:${KETESA_PORT:-8082}
+#
+# Synapse is already published on 127.0.0.1:8008 by docker-compose.yml.
+# Keep these bound to 127.0.0.1 so they are not exposed to the internet.
+services:
+  element:
+    ports:
+      - "127.0.0.1:${ELEMENT_PORT:-8081}:80"
+
+  ketesa:
+    ports:
+      - "127.0.0.1:${KETESA_PORT:-8082}:8080"
+
+  well-known:
+    ports:
+      - "127.0.0.1:${WELLKNOWN_PORT:-8083}:80"
