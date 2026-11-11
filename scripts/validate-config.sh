@@ -5,6 +5,9 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 ENV_FILE="$ROOT_DIR/.env"
 OUT_DIR="$ROOT_DIR/config/generated"
 
+# shellcheck source=scripts/bridges/common.sh
+source "$ROOT_DIR/scripts/bridges/common.sh"
+
 fail() {
   echo "Configuration validation failed: $*" >&2
   exit 1
@@ -27,6 +30,11 @@ case "${NPM_ENABLED:-false}" in
   *) NPM_ENABLED="false" ;;
 esac
 
+bridge_enabled=()
+while IFS= read -r bridge_name; do
+  [[ -n "$bridge_name" ]] && bridge_enabled+=("$bridge_name")
+done < <(bridge_enabled_names)
+
 required_vars=(
   DOMAIN
   POSTGRES_PASSWORD
@@ -44,6 +52,19 @@ if [[ "$COTURN_ENABLED" == "true" ]]; then
   # public IPv4 address reachable by TURN clients.
   required_vars+=(SERVER_IP TURN_SHARED_SECRET)
 fi
+for bridge_name in "${bridge_enabled[@]}"; do
+  bridge_upper_name="$(bridge_upper "$bridge_name")"
+  required_vars+=(
+    "BRIDGE_${bridge_upper_name}_AS_TOKEN"
+    "BRIDGE_${bridge_upper_name}_HS_TOKEN"
+  )
+  if [[ "$bridge_name" == "telegram" ]]; then
+    required_vars+=(BRIDGE_TELEGRAM_API_ID BRIDGE_TELEGRAM_API_HASH)
+  fi
+done
+if ((${#bridge_enabled[@]} > 0)); then
+  required_vars+=(BRIDGE_DOUBLEPUPPET_AS_TOKEN BRIDGE_DOUBLEPUPPET_HS_TOKEN)
+fi
 
 for var in "${required_vars[@]}"; do
   [[ -n "${!var:-}" ]] || fail "missing required variable: $var"
@@ -51,6 +72,10 @@ for var in "${required_vars[@]}"; do
 done
 
 [[ "$DOMAIN" != "example.com" ]] || fail "DOMAIN is still set to example.com"
+
+if bridge_is_enabled telegram; then
+  [[ "$BRIDGE_TELEGRAM_API_ID" =~ ^[0-9]+$ ]] || fail "BRIDGE_TELEGRAM_API_ID must be numeric when the Telegram bridge is enabled"
+fi
 
 # SERVER_IP is optional when Coturn is disabled, but if it is set it should be
 # a usable address; when Coturn is enabled it feeds external-ip= directly.
@@ -99,6 +124,15 @@ generated_files=(
 if [[ "$COTURN_ENABLED" == "true" ]]; then
   generated_files+=("$OUT_DIR/turnserver.conf")
 fi
+for bridge_name in "${bridge_enabled[@]}"; do
+  generated_files+=(
+    "$OUT_DIR/bridges/$bridge_name/config.yaml"
+    "$OUT_DIR/bridges/$bridge_name/registration.yaml"
+  )
+done
+if ((${#bridge_enabled[@]} > 0)); then
+  generated_files+=("$OUT_DIR/bridges/doublepuppet-registration.yaml")
+fi
 
 for path in "${generated_files[@]}"; do
   [[ -f "$path" ]] || fail "missing generated file: $path (run ./setup.sh bootstrap)"
@@ -128,6 +162,78 @@ else
   fi
 fi
 
+domain_regex="${DOMAIN//./\\.}"
+for bridge_name in "${bridge_enabled[@]}"; do
+  bridge_upper_name="$(bridge_upper "$bridge_name")"
+  bridge_port="${BRIDGE_PORTS[$bridge_name]}"
+  bridge_bot="${BRIDGE_BOTS[$bridge_name]}"
+  bridge_as_key="BRIDGE_${bridge_upper_name}_AS_TOKEN"
+  bridge_hs_key="BRIDGE_${bridge_upper_name}_HS_TOKEN"
+  config_path="$OUT_DIR/bridges/$bridge_name/config.yaml"
+  registration_path="$OUT_DIR/bridges/$bridge_name/registration.yaml"
+
+  grep -q "/data/bridges/${bridge_name}-registration.yaml" "$OUT_DIR/homeserver.yaml" ||
+    fail "homeserver.yaml is missing the $bridge_name appservice registration"
+  grep -q "^    id: ${bridge_name}$" "$config_path" ||
+    fail "$bridge_name config has the wrong appservice id"
+  grep -q '^    address: http://synapse:8008$' "$config_path" ||
+    fail "$bridge_name config does not point at the Synapse container"
+  grep -q "^    domain: \"${DOMAIN}\"$" "$config_path" ||
+    fail "$bridge_name config has the wrong homeserver domain"
+  grep -q '^    type: sqlite3-fk-wal$' "$config_path" ||
+    fail "$bridge_name config does not use SQLite"
+  grep -q "^    as_token: \"${!bridge_as_key}\"$" "$config_path" ||
+    fail "$bridge_name config has the wrong as_token"
+  grep -q "^    hs_token: \"${!bridge_hs_key}\"$" "$config_path" ||
+    fail "$bridge_name config has the wrong hs_token"
+  grep -q "^    username_template: \"${bridge_name}_{{.}}\"$" "$config_path" ||
+    fail "$bridge_name config has the wrong username_template"
+  grep -q "^id: ${bridge_name}$" "$registration_path" ||
+    fail "$bridge_name registration has the wrong id"
+  grep -q "^url: http://bridge-${bridge_name}:${bridge_port}$" "$registration_path" ||
+    fail "$bridge_name registration has the wrong URL"
+  grep -q "^sender_localpart: ${bridge_bot}$" "$registration_path" ||
+    fail "$bridge_name registration has the wrong sender_localpart"
+  grep -Fq "regex: ^@${bridge_name}_.*:${domain_regex}$" "$registration_path" ||
+    fail "$bridge_name registration has the wrong user namespace"
+  grep -Fq "regex: ^#${bridge_name}_.*:${domain_regex}$" "$registration_path" ||
+    fail "$bridge_name registration has the wrong alias namespace"
+  grep -Fq "\"as_token:${BRIDGE_DOUBLEPUPPET_AS_TOKEN}\"" "$config_path" ||
+    fail "$bridge_name config does not use the shared double-puppeting appservice"
+done
+
+if ((${#bridge_enabled[@]} > 0)); then
+  doublepuppet_registration="$OUT_DIR/bridges/doublepuppet-registration.yaml"
+  grep -q '/data/bridges/doublepuppet-registration.yaml' "$OUT_DIR/homeserver.yaml" ||
+    fail "homeserver.yaml is missing the double-puppeting appservice registration"
+  grep -q '^id: doublepuppet$' "$doublepuppet_registration" ||
+    fail "doublepuppet registration has the wrong id"
+  grep -q '^url:$' "$doublepuppet_registration" ||
+    fail "doublepuppet registration must have an explicit null url"
+  grep -q "^as_token: \"${BRIDGE_DOUBLEPUPPET_AS_TOKEN}\"$" "$doublepuppet_registration" ||
+    fail "doublepuppet registration has the wrong as_token"
+  grep -q "^hs_token: \"${BRIDGE_DOUBLEPUPPET_HS_TOKEN}\"$" "$doublepuppet_registration" ||
+    fail "doublepuppet registration has the wrong hs_token"
+  grep -q '^sender_localpart: doublepuppet$' "$doublepuppet_registration" ||
+    fail "doublepuppet registration has the wrong sender_localpart"
+  grep -Fq "regex: ^@.*:${domain_regex}$" "$doublepuppet_registration" ||
+    fail "doublepuppet registration has the wrong user namespace"
+  grep -q 'exclusive: false' "$doublepuppet_registration" ||
+    fail "doublepuppet registration must not use an exclusive namespace"
+else
+  if grep -q '/data/bridges/doublepuppet-registration.yaml' "$OUT_DIR/homeserver.yaml"; then
+    fail "homeserver.yaml still references the double-puppeting appservice but no bridges are enabled (run ./setup.sh bootstrap)"
+  fi
+fi
+
+for bridge_name in "${BRIDGE_NAMES[@]}"; do
+  if ! bridge_is_enabled "$bridge_name"; then
+    if grep -q "/data/bridges/${bridge_name}-registration.yaml" "$OUT_DIR/homeserver.yaml"; then
+      fail "homeserver.yaml still references disabled bridge '$bridge_name' (run ./setup.sh bootstrap)"
+    fi
+  fi
+done
+
 # bootstrap copies the generated files to the paths that are actually mounted
 # into the containers. Validate those copies too, otherwise a stale runtime
 # file can make a healthy-looking validation pass.
@@ -148,6 +254,22 @@ check_runtime_copy "$OUT_DIR/well-known/matrix/server" "$ROOT_DIR/nginx/well-kno
 check_runtime_copy "$OUT_DIR/well-known/matrix/client" "$ROOT_DIR/nginx/well-known/matrix/client"
 if [[ "$COTURN_ENABLED" == "true" ]]; then
   check_runtime_copy "$OUT_DIR/turnserver.conf" "$ROOT_DIR/coturn/turnserver.conf"
+fi
+for bridge_name in "${bridge_enabled[@]}"; do
+  # The bridge itself may upgrade its config on startup, so only require the
+  # runtime config to exist. The registration is never rewritten at runtime.
+  [[ -f "$ROOT_DIR/bridges/$bridge_name/config.yaml" ]] ||
+    fail "missing runtime file: $ROOT_DIR/bridges/$bridge_name/config.yaml (run ./setup.sh bootstrap)"
+  [[ -f "$ROOT_DIR/bridges/$bridge_name/registration.yaml" ]] ||
+    fail "missing runtime file: $ROOT_DIR/bridges/$bridge_name/registration.yaml (run ./setup.sh bootstrap)"
+  check_runtime_copy \
+    "$OUT_DIR/bridges/$bridge_name/registration.yaml" \
+    "$ROOT_DIR/synapse-data/bridges/$bridge_name-registration.yaml"
+done
+if ((${#bridge_enabled[@]} > 0)); then
+  check_runtime_copy \
+    "$OUT_DIR/bridges/doublepuppet-registration.yaml" \
+    "$ROOT_DIR/synapse-data/bridges/doublepuppet-registration.yaml"
 fi
 
 # The containers that serve the public files run as non-root users, so the
@@ -171,6 +293,31 @@ if [[ "$COTURN_ENABLED" == "true" ]]; then
   coturn_owner="$(stat -c '%u' "$ROOT_DIR/coturn/turnserver.conf")"
   if [[ "$coturn_owner" != "65534" ]] && (( (8#$coturn_mode & 004) == 0 )); then
     fail "coturn/turnserver.conf is not readable by the Coturn user (owner $coturn_owner, mode $coturn_mode; run ./setup.sh bootstrap as root)"
+  fi
+fi
+
+for bridge_name in "${bridge_enabled[@]}"; do
+  bridge_config="$ROOT_DIR/bridges/$bridge_name/config.yaml"
+  bridge_mode="$(stat -c '%a' "$bridge_config")"
+  bridge_owner="$(stat -c '%u' "$bridge_config")"
+  if [[ "$bridge_owner" != "1337" ]] && (( (8#$bridge_mode & 004) == 0 )); then
+    fail "bridges/$bridge_name/config.yaml is not readable by the bridge user (owner $bridge_owner, mode $bridge_mode; run ./setup.sh bootstrap as root)"
+  fi
+
+  bridge_registration="$ROOT_DIR/synapse-data/bridges/$bridge_name-registration.yaml"
+  bridge_mode="$(stat -c '%a' "$bridge_registration")"
+  bridge_owner="$(stat -c '%u' "$bridge_registration")"
+  if [[ "$bridge_owner" != "991" ]] && (( (8#$bridge_mode & 004) == 0 )); then
+    fail "synapse-data/bridges/$bridge_name-registration.yaml is not readable by the Synapse user (owner $bridge_owner, mode $bridge_mode; run ./setup.sh bootstrap as root)"
+  fi
+done
+
+if ((${#bridge_enabled[@]} > 0)); then
+  doublepuppet_path="$ROOT_DIR/synapse-data/bridges/doublepuppet-registration.yaml"
+  doublepuppet_mode="$(stat -c '%a' "$doublepuppet_path")"
+  doublepuppet_owner="$(stat -c '%u' "$doublepuppet_path")"
+  if [[ "$doublepuppet_owner" != "991" ]] && (( (8#$doublepuppet_mode & 004) == 0 )); then
+    fail "synapse-data/bridges/doublepuppet-registration.yaml is not readable by the Synapse user (owner $doublepuppet_owner, mode $doublepuppet_mode; run ./setup.sh bootstrap as root)"
   fi
 fi
 
@@ -198,8 +345,19 @@ else
   echo "Warning: jq and python3 not found; skipping JSON validation." >&2
 fi
 
+yaml_files=("$OUT_DIR/homeserver.yaml")
+for bridge_name in "${bridge_enabled[@]}"; do
+  yaml_files+=(
+    "$OUT_DIR/bridges/$bridge_name/config.yaml"
+    "$OUT_DIR/bridges/$bridge_name/registration.yaml"
+  )
+done
+if ((${#bridge_enabled[@]} > 0)); then
+  yaml_files+=("$OUT_DIR/bridges/doublepuppet-registration.yaml")
+fi
+
 if command -v python3 >/dev/null 2>&1; then
-  python3 - "$OUT_DIR/homeserver.yaml" <<'PY'
+  python3 - "${yaml_files[@]}" <<'PY'
 import sys
 
 try:
@@ -207,8 +365,9 @@ try:
 except ImportError:
     sys.exit(0)
 
-with open(sys.argv[1], encoding="utf-8") as handle:
-    yaml.safe_load(handle)
+for path in sys.argv[1:]:
+    with open(path, encoding="utf-8") as handle:
+        yaml.safe_load(handle)
 PY
 else
   echo "Warning: python3 not found; skipping YAML validation." >&2

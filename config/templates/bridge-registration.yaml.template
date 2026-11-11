@@ -1,0 +1,16 @@
+id: ${BRIDGE_NAME}
+url: http://bridge-${BRIDGE_NAME}:${BRIDGE_PORT}
+as_token: "${BRIDGE_AS_TOKEN}"
+hs_token: "${BRIDGE_HS_TOKEN}"
+sender_localpart: ${BRIDGE_BOT_USERNAME}
+rate_limited: false
+namespaces:
+    users:
+        - regex: ^@${BRIDGE_NAME}_.*:${BRIDGE_DOMAIN_REGEX}$
+          exclusive: true
+    aliases:
+        - regex: ^#${BRIDGE_NAME}_.*:${BRIDGE_DOMAIN_REGEX}$
+          exclusive: true
+    rooms: []
+# Required for appservice.ephemeral_events: true.
+de.sorunome.msc2409.push_ephemeral: true

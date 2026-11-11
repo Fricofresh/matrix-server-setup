@@ -1,0 +1,17 @@
+# Shared appservice registration for automatic double puppeting.
+# Synapse accepts an explicit null URL: it should not push events to this
+# appservice, it only needs the appservice token to act on behalf of users.
+id: doublepuppet
+url:
+as_token: "${BRIDGE_DOUBLEPUPPET_AS_TOKEN}"
+hs_token: "${BRIDGE_DOUBLEPUPPET_HS_TOKEN}"
+sender_localpart: doublepuppet
+rate_limited: false
+namespaces:
+    users:
+        # Not exclusive: the bridge may act as local users, but does not own
+        # their user IDs.
+        - regex: ^@.*:${BRIDGE_DOMAIN_REGEX}$
+          exclusive: false
+    aliases: []
+    rooms: []

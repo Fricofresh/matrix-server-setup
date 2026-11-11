@@ -12,7 +12,7 @@ jobs:
 
       - name: Bash syntax check
         run: |
-          for file in setup.sh scripts/*.sh; do
+          for file in setup.sh scripts/*.sh scripts/bridges/*.sh; do
             bash -n "$file"
           done
 
@@ -28,3 +28,6 @@ jobs:
           docker compose --env-file .env.example -f docker-compose.yml -f config/compose/external-proxy.override.yml config -q
           docker compose --env-file .env.example --profile npm config -q
           docker compose --env-file .env.example --profile coturn config -q
+          for bridge in telegram whatsapp signal slack irc; do
+            docker compose --env-file .env.example --profile "bridge-$bridge" config -q
+          done

@@ -6,6 +6,19 @@ x-logging: &default-logging
     max-size: "10m"
     max-file: "3"
 
+# Shared settings for the optional mautrix bridge containers. Each bridge is
+# enabled through its own "bridge-<name>" profile by setup.sh.
+x-bridge-defaults: &bridge-defaults
+  restart: unless-stopped
+  depends_on:
+    synapse:
+      condition: service_healthy
+  environment:
+    TZ: ${DEFAULT_TIMEZONE}
+  logging: *default-logging
+  networks:
+    - matrix
+
 services:
   npm:
     image: jc21/nginx-proxy-manager:${NPM_VERSION}
@@ -153,6 +166,44 @@ services:
     logging: *default-logging
     networks:
       - matrix
+
+  # Optional Matrix bridges. setup.sh enables the matching profile only when
+  # BRIDGE_<NAME>_ENABLED=true in .env. Each bridge keeps its SQLite database
+  # and generated config in bridges/<name>/.
+  bridge-telegram:
+    <<: *bridge-defaults
+    image: dock.mau.dev/mautrix/telegram:${BRIDGE_TELEGRAM_VERSION:-latest}
+    profiles: ["bridge-telegram"]
+    volumes:
+      - ./bridges/telegram:/data
+
+  bridge-whatsapp:
+    <<: *bridge-defaults
+    image: dock.mau.dev/mautrix/whatsapp:${BRIDGE_WHATSAPP_VERSION:-latest}
+    profiles: ["bridge-whatsapp"]
+    volumes:
+      - ./bridges/whatsapp:/data
+
+  bridge-signal:
+    <<: *bridge-defaults
+    image: dock.mau.dev/mautrix/signal:${BRIDGE_SIGNAL_VERSION:-latest}
+    profiles: ["bridge-signal"]
+    volumes:
+      - ./bridges/signal:/data
+
+  bridge-slack:
+    <<: *bridge-defaults
+    image: dock.mau.dev/mautrix/slack:${BRIDGE_SLACK_VERSION:-latest}
+    profiles: ["bridge-slack"]
+    volumes:
+      - ./bridges/slack:/data
+
+  bridge-irc:
+    <<: *bridge-defaults
+    image: dock.mau.dev/mautrix/irc:${BRIDGE_IRC_VERSION:-latest}
+    profiles: ["bridge-irc"]
+    volumes:
+      - ./bridges/irc:/data
 
   well-known:
     image: nginx:${NGINX_VERSION}

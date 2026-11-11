@@ -1,8 +1,8 @@
 # Matrix Server Setup
 
-A self-hosted Matrix stack built with Docker Compose: Synapse, PostgreSQL, Element Web, optional Coturn, Ketesa (the successor to Synapse Admin), and optional Nginx Proxy Manager. NPM requires an external MySQL/MariaDB database; if you already run another reverse proxy, leave NPM disabled and point that proxy at the Matrix services.
+A self-hosted Matrix stack built with Docker Compose: Synapse, PostgreSQL, Element Web, optional Coturn, Ketesa (the successor to Synapse Admin), optional Matrix bridges, and optional Nginx Proxy Manager. NPM requires an external MySQL/MariaDB database; if you already run another reverse proxy, leave NPM disabled and point that proxy at the Matrix services.
 
-The repository also includes a guided first-run installer. It asks for the base domain, public server IP, timezone, whether to enable Coturn, and whether to enable NPM, generates strong random passwords (and a TURN secret when Coturn is enabled) locally, renders the service configuration, validates it, and starts Docker Compose.
+The repository also includes a guided first-run installer. It asks for the base domain, public server IP, timezone, whether to enable Coturn, whether to enable NPM, and which optional bridges to enable, generates strong random passwords (and a TURN secret when Coturn is enabled) locally, renders the service configuration, validates it, and starts Docker Compose.
 
 ## Guided installation
 
@@ -17,13 +17,14 @@ The installer will:
 2. Prompt for any missing deployment values, including the base domain.
 3. Ask whether to enable Coturn. The default is **No**, so you must explicitly answer `y` to include it.
 4. Ask whether to enable Nginx Proxy Manager. The default is **No**. If you enable it, the installer asks for the host of an external MySQL/MariaDB database, because NPM does not bundle one.
-5. Generate PostgreSQL, NPM database, and (if enabled) TURN secrets using `openssl rand` (with `/dev/urandom` fallback).
-6. Write a permission-protected `.env` file (`0600`).
-7. Generate Synapse, Element, Ketesa, well-known, and (if enabled) Coturn configuration.
-8. Validate the environment and Compose file.
-9. Start the stack.
+5. Ask whether to enable each optional bridge (Telegram, WhatsApp, Signal, Slack, IRC). The default is **No** for every bridge. If Telegram is enabled, the installer also asks for a Telegram API ID and API hash from <https://my.telegram.org/apps>.
+6. Generate PostgreSQL, NPM database, bridge appservice tokens, and (if enabled) TURN secrets using `openssl rand` (with `/dev/urandom` fallback).
+7. Write a permission-protected `.env` file (`0600`).
+8. Generate Synapse, Element, Ketesa, well-known, (if enabled) Coturn, and (if enabled) bridge configuration.
+9. Validate the environment and Compose file.
+10. Start the stack.
 
-Coturn is disabled unless `COTURN_ENABLED=true` in `.env`, and NPM is disabled unless `NPM_ENABLED=true`. You can change this later and rerun `./setup.sh up`; use `./setup.sh down` first when disabling either one.
+Coturn is disabled unless `COTURN_ENABLED=true` in `.env`, NPM is disabled unless `NPM_ENABLED=true`, and each bridge is disabled unless its `BRIDGE_<NAME>_ENABLED` variable is `true`. Coturn and NPM changes are applied with `./setup.sh up`; use `./setup.sh down` first when disabling either one. Bridges can be enabled or disabled at any time without stopping the stack with `./setup.sh bridge-enable <name>` and `./setup.sh bridge-disable <name>`.
 
 To only create the environment file:
 
@@ -52,6 +53,7 @@ This repository replaces the older "edit Docker volumes by hand" workflow with a
 - Coturn (optional) handles STUN/TURN for voice and video
 - Nginx Proxy Manager (optional) handles TLS and reverse proxying; it uses an external MySQL/MariaDB database
 - Ketesa provides a browser-based admin UI
+- mautrix bridges (optional) connect Telegram, WhatsApp, Signal, Slack, and IRC to Matrix
 - A small static service serves the federation `/.well-known` files
 
 ## Architecture
@@ -65,6 +67,11 @@ Internet
   │   └── admin.DOMAIN       -> ketesa:8080
   │
   └── 3478 TCP/UDP + UDP 49160-49200 -> Coturn (optional)
+
+Docker network (no inbound ports):
+  bridge-telegram / bridge-whatsapp / bridge-signal / bridge-slack / bridge-irc
+    ├── outbound connections to the remote network
+    └── appservice callback from synapse:8008
 ```
 
 With `NPM_ENABLED=false` (the default), put your own reverse proxy in place of Nginx Proxy Manager. See [Using an external reverse proxy](#using-an-external-reverse-proxy).
@@ -78,6 +85,8 @@ The homeserver is `matrix.DOMAIN`, while the Matrix `server_name` is `DOMAIN`. F
 - A public VPS/server with ports 80 and 443 open
 - If Coturn is enabled: ports 3478 (TCP/UDP) and 49160-49200/UDP open
 - If NPM is enabled: an external MySQL/MariaDB database (NPM has no SQLite mode)
+- If Telegram is enabled: an API ID and API hash from <https://my.telegram.org/apps>
+- For bridges: outbound HTTPS access from the containers to the remote networks. No additional inbound ports are needed.
 - A valid domain with the [DNS records](#dns-records) configured
 - Standard Linux utilities (`awk`, `base64`, `dd`, `od`) and optionally `openssl` for secret generation
 - Optional: `jq` or `python3` for extra JSON/YAML validation
@@ -134,7 +143,7 @@ dig +short _matrix-fed._tcp.DOMAIN SRV   # only if you created the SRV record
 ## Quick start
 
 1. Clone the repository.
-2. Optionally copy `.env.example` to `.env` and set `DOMAIN`, `SERVER_IP`, and `NPM_ENABLED` (bootstrap creates `.env` automatically if it is missing). `SERVER_IP` is only required when Coturn is enabled; otherwise it is an optional hint for the DNS A records. If you enable NPM, also set `NPM_DB_HOST` and the database credentials.
+2. Optionally copy `.env.example` to `.env` and set `DOMAIN`, `SERVER_IP`, `NPM_ENABLED`, and any `BRIDGE_<NAME>_ENABLED` values (bootstrap creates `.env` automatically if it is missing). `SERVER_IP` is only required when Coturn is enabled; otherwise it is an optional hint for the DNS A records. If you enable NPM, also set `NPM_DB_HOST` and the database credentials. If you enable Telegram, set `BRIDGE_TELEGRAM_API_ID` and `BRIDGE_TELEGRAM_API_HASH`.
 3. Run the guided setup:
 
 ```bash
@@ -151,7 +160,7 @@ Or run the steps individually:
 ./setup.sh up
 ```
 
-`bootstrap` prompts for missing values and generates random secrets. It renders the configuration into `config/generated/` and copies it to the runtime paths that are bind-mounted into the containers (`synapse-data/`, `element/`, `ketesa/`, `nginx/`, and `coturn/` when enabled). It also generates the Synapse signing key on first run and preserves it afterwards. `up` runs `bootstrap`, validates the result, and starts the stack.
+`bootstrap` prompts for missing values and generates random secrets. It renders the configuration into `config/generated/` and copies it to the runtime paths that are bind-mounted into the containers (`synapse-data/`, `element/`, `ketesa/`, `nginx/`, `coturn/` when enabled, and `bridges/<name>/` for enabled bridges). It also generates the Synapse signing key on first run and preserves it afterwards. `up` runs `bootstrap`, validates the result, and starts the stack.
 
 ## Commands
 
@@ -168,9 +177,15 @@ Or run the steps individually:
 ./setup.sh shell-synapse   # shell in the Synapse container
 ./setup.sh shell-npm       # shell in the Nginx Proxy Manager container (NPM must be enabled)
 ./setup.sh adduser         # create a Matrix user (asks about admin)
+./setup.sh bridges         # show bridge status and management commands
+./setup.sh bridge-enable NAME   # enable, configure, and start a bridge
+./setup.sh bridge-disable NAME  # disable a bridge and remove its container (data is kept)
+./setup.sh bridge-logs NAME     # tail a bridge container's logs
 ./setup.sh help            # show this help text
 ./setup.sh help-synapse    # show Synapse command help
 ```
+
+Bridge names are `telegram`, `whatsapp`, `signal`, `slack`, and `irc`.
 
 ## Environment variables
 
@@ -192,6 +207,30 @@ NPM_DB_PORT=3306
 NPM_DB_USER=npm
 NPM_DB_NAME=npm
 
+# Optional bridges. Enable or disable them with ./setup.sh bridge-enable/disable.
+BRIDGE_TELEGRAM_ENABLED=false
+BRIDGE_WHATSAPP_ENABLED=false
+BRIDGE_SIGNAL_ENABLED=false
+BRIDGE_SLACK_ENABLED=false
+BRIDGE_IRC_ENABLED=false
+# Required when BRIDGE_TELEGRAM_ENABLED=true.
+BRIDGE_TELEGRAM_API_ID=
+BRIDGE_TELEGRAM_API_HASH=
+# Shared automatic double-puppeting appservice, generated when any bridge is
+# enabled. The per-bridge appservice tokens are generated for enabled bridges.
+BRIDGE_DOUBLEPUPPET_AS_TOKEN=change-me
+BRIDGE_DOUBLEPUPPET_HS_TOKEN=change-me
+BRIDGE_TELEGRAM_AS_TOKEN=change-me
+BRIDGE_TELEGRAM_HS_TOKEN=change-me
+BRIDGE_WHATSAPP_AS_TOKEN=change-me
+BRIDGE_WHATSAPP_HS_TOKEN=change-me
+BRIDGE_SIGNAL_AS_TOKEN=change-me
+BRIDGE_SIGNAL_HS_TOKEN=change-me
+BRIDGE_SLACK_AS_TOKEN=change-me
+BRIDGE_SLACK_HS_TOKEN=change-me
+BRIDGE_IRC_AS_TOKEN=change-me
+BRIDGE_IRC_HS_TOKEN=change-me
+
 # Localhost ports used when NPM is disabled.
 ELEMENT_PORT=8081
 KETESA_PORT=8082
@@ -212,9 +251,18 @@ NPM_VERSION=latest
 COTURN_VERSION=latest
 KETESA_VERSION=latest
 NGINX_VERSION=alpine
+BRIDGE_TELEGRAM_VERSION=latest
+BRIDGE_WHATSAPP_VERSION=latest
+BRIDGE_SIGNAL_VERSION=latest
+BRIDGE_SLACK_VERSION=latest
+BRIDGE_IRC_VERSION=latest
 ```
 
 `change-me` values are replaced with random secrets by `bootstrap`. `.env` is written with mode `600`. `TURN_SHARED_SECRET` is only required and only rendered into the configuration when `COTURN_ENABLED=true`; the guided setup asks before enabling Coturn and defaults to No.
+
+Each bridge has a `BRIDGE_<NAME>_ENABLED` flag. When it is `true`, `bootstrap` generates the two appservice tokens (`BRIDGE_<NAME>_AS_TOKEN` and `BRIDGE_<NAME>_HS_TOKEN`) if they are missing or still set to `change-me`, renders `config/generated/bridges/<name>/config.yaml` and `registration.yaml`, and adds the registration to Synapse. Telegram additionally requires `BRIDGE_TELEGRAM_API_ID` (numeric) and `BRIDGE_TELEGRAM_API_HASH`; the guided setup asks for them when Telegram is enabled. The other bridges only need their enabled flag.
+
+When at least one bridge is enabled, bootstrap also creates a shared `doublepuppet` appservice registration and generates `BRIDGE_DOUBLEPUPPET_AS_TOKEN`/`BRIDGE_DOUBLEPUPPET_HS_TOKEN`. This is what lets bridges send messages as users' real Matrix accounts (automatic double puppeting). The double-puppeting appservice uses a non-exclusive user namespace and an explicit null URL, so Synapse never pushes events to it.
 
 When `NPM_ENABLED=true`, `NPM_DB_HOST` is required. Create the database and user (`NPM_DB_NAME`, `NPM_DB_USER`, `NPM_DB_PASSWORD`) on that server before starting the stack. The database server does not need to be on the Docker host, but it must be reachable from the `npm` container.
 
@@ -319,6 +367,55 @@ Coturn is disabled by default. Enable it with `COTURN_ENABLED=true` in `.env` an
 - Admin UI: disabled by default (see above)
 - Domains and SSL are configured through NPM
 
+### Matrix bridges (optional)
+
+The stack can run five [mautrix](https://docs.mau.fi/bridges/) bridges. They are disabled by default and are enabled independently through Docker Compose profiles:
+
+| Bridge | Profile | Internal port | Bridge bot |
+| --- | --- | --- | --- |
+| Telegram | `bridge-telegram` | 29317 | `@telegrambot:DOMAIN` |
+| WhatsApp | `bridge-whatsapp` | 29318 | `@whatsappbot:DOMAIN` |
+| Signal | `bridge-signal` | 29328 | `@signalbot:DOMAIN` |
+| Slack | `bridge-slack` | 29335 | `@slackbot:DOMAIN` |
+| IRC | `bridge-irc` | 29343 | `@ircbot:DOMAIN` |
+
+Manage them with:
+
+```bash
+./setup.sh bridges                  # status of every bridge and its container
+./setup.sh bridge-enable telegram   # enable, configure, and start one bridge
+./setup.sh bridge-disable telegram  # stop it and remove it from Synapse (data is kept)
+./setup.sh bridge-logs telegram     # tail its logs
+./setup.sh bridge-enable whatsapp
+```
+
+`bridge-enable` generates missing appservice tokens, regenerates the bridge config and registration, starts the container, and restarts Synapse when the stack is already running. `bridge-disable` removes the bridge from Synapse's `app_service_config_files`, restarts Synapse, and removes the container. The contents of `bridges/<name>/` (including the SQLite database and login session) are preserved, so re-enabling a bridge does not require logging in again. If the stack is stopped, run `./setup.sh up` afterwards; the enabled profiles are added automatically.
+
+Generated and runtime files:
+
+- `config/generated/bridges/<name>/config.yaml` and `registration.yaml` — source configuration
+- `config/generated/bridges/doublepuppet-registration.yaml` — shared automatic double-puppeting appservice
+- `bridges/<name>/config.yaml` and `registration.yaml` — bind-mounted into the bridge at `/data`
+- `bridges/<name>/mautrix-<name>.db` — per-bridge SQLite database (created on first start)
+- `synapse-data/bridges/<name>-registration.yaml` — appservice registration read by Synapse
+- `synapse-data/bridges/doublepuppet-registration.yaml` — shared double-puppeting registration read by Synapse
+
+The bridge config uses SQLite (`sqlite3-fk-wal`) so no extra PostgreSQL database is needed. Bridge containers have no published ports: they connect outbound to the remote network and Synapse reaches them by container name on the internal `matrix` network.
+
+Automatic double puppeting is enabled through a shared, non-exclusive `doublepuppet` appservice. It lets messages sent from Matrix use the user's real Matrix account instead of a ghost, and is safe to share across all bridges on this homeserver. If you ever rotate `BRIDGE_DOUBLEPUPPET_AS_TOKEN`, run `./setup.sh bootstrap` and restart Synapse.
+
+#### Logging in
+
+Open a private chat with the bridge bot in Element (or any Matrix client) and follow its instructions:
+
+- **Telegram**: send `login qr` and scan the QR code under Telegram → Settings → Devices, or send `login phone +<number>`.
+- **WhatsApp**: send `login qr` (or `login phone` for a pairing code), then link the device in WhatsApp → Linked devices.
+- **Signal**: send `login`, then scan the QR code from Signal → Settings → Linked devices.
+- **Slack**: send `login token <xoxc-token> <xoxd-cookie>`, or `login app` for a Slack app/bot login.
+- **IRC**: send `login`, then enter `libera` or `oftc`, your nick, and optional `username:password` for SASL.
+
+Telegram requires the API ID and API hash from <https://my.telegram.org/apps>. Telegram sometimes flags new accounts that use third-party clients; preferring an established account reduces that risk. WhatsApp and Signal require a phone that can link a new device. See the [mautrix documentation](https://docs.mau.fi/bridges/) for bridge-specific limitations.
+
 ## Create an initial admin user
 
 After the stack is running:
@@ -364,7 +461,7 @@ If Coturn is enabled, also allow:
 49160-49200/udp
 ```
 
-The NPM admin port `81` should not be open to the internet.
+The NPM admin port `81` should not be open to the internet. Bridges do not require any inbound firewall rules; they only need outbound HTTPS access.
 
 ## Backups
 
@@ -377,13 +474,30 @@ docker compose exec -T postgres pg_dump -U synapse synapse > synapse.sql
 Important paths:
 
 - `postgres-data/` — PostgreSQL data directory
-- `synapse-data/` — Synapse config, signing key, and media store
+- `synapse-data/` — Synapse config, signing key, media store, and bridge registrations
+- `bridges/` — bridge configs, login sessions, and SQLite databases (only when bridges are enabled)
 - `npm/data/` and `npm/letsencrypt/` — only when NPM is enabled
 - `.env` and `config/generated/` — secrets and rendered configuration
 
-Copy the project directory or these paths with a tool that preserves permissions and ownership (for example `rsync -a` or `tar`). The Synapse files are owned by UID 991, and the signing key must be kept: replacing it changes the server identity.
+Copy the project directory or these paths with a tool that preserves permissions and ownership (for example `rsync -a` or `tar`). The Synapse files are owned by UID 991, the bridge data is owned by UID 1337, and the signing key must be kept: replacing it changes the server identity. Back up `bridges/` together with the rest of the data so a restored bridge keeps its login session and message history.
 
 ## Troubleshooting
+
+### A bridge does not start or does not respond
+
+Check the bridge log first:
+
+```bash
+./setup.sh bridge-logs <name>
+./setup.sh bridges
+```
+
+Common causes:
+
+- **Telegram:** `BRIDGE_TELEGRAM_API_ID`/`BRIDGE_TELEGRAM_API_HASH` are missing or the API ID is not numeric. Set them in `.env` and run `./setup.sh bridge-enable telegram`.
+- **Synapse cannot reach the bridge:** confirm the bridge container is running and that its registration is listed in `synapse-data/homeserver.yaml` under `app_service_config_files`. Run `./setup.sh bootstrap` after changing bridge settings.
+- **Login session lost after moving data:** restore the whole `bridges/<name>/` directory, not just `config.yaml`; the SQLite database stores the remote login and encryption state.
+- **Container was disabled:** `./setup.sh bridge-disable <name>` also removes the container. Re-enable it with `./setup.sh bridge-enable <name>`; the data directory is kept.
 
 ### Synapse fails with "Database has incorrect collation"
 
@@ -426,8 +540,10 @@ The scripts run `docker compose` as root (via `sudo`), so prefix commands with `
 - `.env` and secret-bearing config files are mode `600`
 - Registration is disabled; create users explicitly
 - Do not expose Synapse directly without the reverse proxy
+- Treat `BRIDGE_*_AS_TOKEN`/`BRIDGE_*_HS_TOKEN` and `BRIDGE_DOUBLEPUPPET_*` in `.env` as secrets; they grant appservice access
+- Enable only the bridges you need; each bridge stores a live remote-account session in `bridges/`
 - Keep Docker and images up to date
-- Back up the database, `.env`, and the bind-mounted data directories regularly
+- Back up the database, `.env`, the bind-mounted data directories, and `bridges/` regularly
 
 ## Notes
 

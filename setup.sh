@@ -10,6 +10,9 @@ ENV_FILE="$ROOT_DIR/.env"
 EXTERNAL_PROXY_SOURCE="$ROOT_DIR/config/compose/external-proxy.override.yml"
 EXTERNAL_PROXY_OVERRIDE="$ROOT_DIR/docker-compose.override.yml"
 
+# shellcheck source=scripts/bridges/common.sh
+source "$ROOT_DIR/scripts/bridges/common.sh"
+
 red='\033[0;31m'
 green='\033[0;32m'
 yellow='\033[1;33m'
@@ -37,6 +40,10 @@ Usage:
   ./setup.sh shell-synapse   Open a shell in Synapse
   ./setup.sh shell-npm       Open a shell in Nginx Proxy Manager
   ./setup.sh adduser         Create a Matrix user in Synapse (optionally as admin)
+  ./setup.sh bridges         Show bridge status and management commands
+  ./setup.sh bridge-enable NAME   Enable and start a bridge (telegram, whatsapp, signal, slack, irc)
+  ./setup.sh bridge-disable NAME  Disable a bridge and remove its container (data is kept)
+  ./setup.sh bridge-logs NAME     Tail a bridge container's logs
   ./setup.sh help            Show this help
   ./setup.sh help-synapse    Show Synapse command help
 EOF
@@ -139,6 +146,8 @@ init_env() {
   info "Answer the questions below. Passwords and shared secrets are generated locally with a cryptographically secure random source."
 
   local domain server_ip timezone detected_timezone detected_ip default_ip coturn_enabled answer npm_enabled npm_db_host
+  local name bridge_answer telegram_api_id="" telegram_api_hash=""
+  local -A bridge_answers=()
   domain="$(prompt_nonempty 'Base domain (for example example.com)')"
 
   detected_ip="$(server_ip_default)"
@@ -195,6 +204,26 @@ init_env() {
     npm_db_host="$(prompt_nonempty 'NPM database host (for example db.example.com)')"
   fi
 
+  info "Optional Matrix bridges can connect Telegram, WhatsApp, Signal, Slack, and IRC."
+  info "You can change this later with ./setup.sh bridge-enable or ./setup.sh bridge-disable."
+  for name in "${BRIDGE_NAMES[@]}"; do
+    bridge_answers[$name]="false"
+    bridge_answer=""
+    if [[ -t 0 ]]; then
+      read -r -p "Enable the ${BRIDGE_TITLES[$name]} bridge? [y/N]: " bridge_answer || true
+    fi
+    case "$bridge_answer" in
+      [yY] | [yY][eE][sS]) bridge_answers[$name]="true" ;;
+    esac
+  done
+
+  if [[ "${bridge_answers[telegram]}" == "true" ]]; then
+    info "Telegram requires API credentials from https://my.telegram.org/apps."
+    telegram_api_id="$(prompt_nonempty 'Telegram API ID (numeric)')"
+    [[ "$telegram_api_id" =~ ^[0-9]+$ ]] || fail "Telegram API ID must be numeric."
+    telegram_api_hash="$(prompt_nonempty 'Telegram API hash')"
+  fi
+
   umask 077
   cat >"$ENV_FILE" <<EOF
 DOMAIN=$domain
@@ -206,6 +235,29 @@ NPM_DB_HOST=$npm_db_host
 NPM_DB_PORT=3306
 NPM_DB_USER=npm
 NPM_DB_NAME=npm
+
+# Optional Matrix bridges. Enable or disable them later with
+# ./setup.sh bridge-enable/disable <name>. The appservice tokens are generated
+# by bootstrap when the bridge is enabled.
+BRIDGE_TELEGRAM_ENABLED=${bridge_answers[telegram]}
+BRIDGE_WHATSAPP_ENABLED=${bridge_answers[whatsapp]}
+BRIDGE_SIGNAL_ENABLED=${bridge_answers[signal]}
+BRIDGE_SLACK_ENABLED=${bridge_answers[slack]}
+BRIDGE_IRC_ENABLED=${bridge_answers[irc]}
+BRIDGE_TELEGRAM_API_ID=$telegram_api_id
+BRIDGE_TELEGRAM_API_HASH=$telegram_api_hash
+BRIDGE_DOUBLEPUPPET_AS_TOKEN=change-me
+BRIDGE_DOUBLEPUPPET_HS_TOKEN=change-me
+BRIDGE_TELEGRAM_AS_TOKEN=change-me
+BRIDGE_TELEGRAM_HS_TOKEN=change-me
+BRIDGE_WHATSAPP_AS_TOKEN=change-me
+BRIDGE_WHATSAPP_HS_TOKEN=change-me
+BRIDGE_SIGNAL_AS_TOKEN=change-me
+BRIDGE_SIGNAL_HS_TOKEN=change-me
+BRIDGE_SLACK_AS_TOKEN=change-me
+BRIDGE_SLACK_HS_TOKEN=change-me
+BRIDGE_IRC_AS_TOKEN=change-me
+BRIDGE_IRC_HS_TOKEN=change-me
 
 # Used when NPM is disabled so an external reverse proxy can reach the
 # web client, admin UI, and well-known files on localhost.
@@ -227,6 +279,11 @@ NPM_VERSION=2.12.3
 COTURN_VERSION=4.18.0
 KETESA_VERSION=latest
 NGINX_VERSION=alpine
+BRIDGE_TELEGRAM_VERSION=latest
+BRIDGE_WHATSAPP_VERSION=latest
+BRIDGE_SIGNAL_VERSION=latest
+BRIDGE_SLACK_VERSION=latest
+BRIDGE_IRC_VERSION=latest
 EOF
 
   chmod 600 "$ENV_FILE"
@@ -278,27 +335,9 @@ sync_external_proxy_override() {
 }
 
 compose() {
-  local args=(
-    docker compose
-    --project-directory "$ROOT_DIR"
-    -f "$ROOT_DIR/docker-compose.yml"
-  )
-
-  # An explicit -f disables Compose's automatic override loading, so add the
-  # generated override ourselves when NPM is disabled.
-  if ! npm_enabled && [[ -f "$EXTERNAL_PROXY_OVERRIDE" ]]; then
-    args+=(-f "$EXTERNAL_PROXY_OVERRIDE")
-  fi
-
-  if coturn_enabled; then
-    args+=(--profile coturn)
-  fi
-
-  if npm_enabled; then
-    args+=(--profile npm)
-  fi
-
-  "${args[@]}" "$@"
+  # bridge_compose() adds the NPM override file and the coturn, npm, and
+  # bridge-<name> profiles based on the current .env.
+  bridge_compose "$@"
 }
 
 
@@ -325,16 +364,9 @@ up() {
     # Remove a Coturn container left over from a previous enabled run. The
     # service lives in the coturn profile, so the profile must be named even
     # though it is not part of the active stack.
-    local compose_args=(
-      docker compose
-      --project-directory "$ROOT_DIR"
-      -f "$ROOT_DIR/docker-compose.yml"
-    )
-    if ! npm_enabled && [[ -f "$EXTERNAL_PROXY_OVERRIDE" ]]; then
-      compose_args+=(-f "$EXTERNAL_PROXY_OVERRIDE")
-    fi
-    "${compose_args[@]}" --profile coturn rm -sf coturn >/dev/null 2>&1 || true
+    compose --profile coturn rm -sf coturn >/dev/null 2>&1 || true
   fi
+  bridge_cleanup_disabled
   compose up -d --remove-orphans || {
     echo "Error: Failed to start containers. Stopping any running containers..." >&2
     echo "Container logs:" >&2
@@ -409,6 +441,16 @@ install_stack() {
     success "Services started. NPM is disabled; use your existing reverse proxy."
     info "See the README section 'Using an external reverse proxy' for the hostnames and internal ports."
   fi
+
+  local enabled_bridges domain
+  enabled_bridges="$(bridge_enabled_names | tr '\n' ' ')"
+  enabled_bridges="${enabled_bridges% }"
+  if [[ -n "$enabled_bridges" ]]; then
+    domain="$(sed -n 's/^DOMAIN=//p' "$ENV_FILE" | tail -n 1 | tr -d '"'"'"'[:space:]')"
+    success "Enabled bridges: $enabled_bridges"
+    info "Open a private chat with @<bridge>bot:$domain and send 'login' (or 'help')."
+    info "Run ./setup.sh bridges for status or ./setup.sh bridge-logs <name> for logs."
+  fi
 }
 
 cmd="${1:-install}"
@@ -425,6 +467,10 @@ case "$cmd" in
   shell-synapse) shell_synapse ;;
   shell-npm) shell_npm ;;
   adduser) add_user ;;
+  bridges | bridge-status) require_env; "$ROOT_DIR/scripts/bridges.sh" status ;;
+  bridge-enable) require_env; shift; "$ROOT_DIR/scripts/bridges.sh" enable "$@" ;;
+  bridge-disable) require_env; shift; "$ROOT_DIR/scripts/bridges.sh" disable "$@" ;;
+  bridge-logs) require_env; shift; "$ROOT_DIR/scripts/bridges.sh" logs "$@" ;;
   help-synapse) help_synapse ;;
   help|-h|--help) usage ;;
   *) echo "Unknown command: $cmd" >&2; usage; exit 1 ;;

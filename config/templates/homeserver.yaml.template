@@ -44,3 +44,9 @@ turn_shared_secret: "${TURN_SHARED_SECRET}"
 turn_user_lifetime: 3600000
 turn_allow_guests: false
 # END COTURN
+
+# The optional bridge appservice registrations are managed by
+# scripts/bridges/common.sh. Keep the markers so bootstrap can replace the
+# block idempotently when bridges are enabled or disabled.
+# BEGIN BRIDGES
+# END BRIDGES

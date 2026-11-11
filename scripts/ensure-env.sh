@@ -3,6 +3,10 @@ set -Eeuo pipefail
 umask 077
 
 ENV_FILE="$1"
+ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+
+# shellcheck source=scripts/bridges/common.sh
+source "$ROOT_DIR/scripts/bridges/common.sh"
 
 generate_secret() {
   if command -v openssl >/dev/null 2>&1; then
@@ -273,6 +277,77 @@ for entry in \
   key="${entry%%=*}"
   default="${entry#*=}"
   [[ -n "${!key-}" ]] || set_env "$key" "$default"
+done
+
+# Bridge enable flags and image versions. Missing values default to disabled
+# and "latest"; the guided setup writes explicit values.
+for name in "${BRIDGE_NAMES[@]}"; do
+  upper="$(bridge_upper "$name")"
+  enabled_key="BRIDGE_${upper}_ENABLED"
+  version_key="BRIDGE_${upper}_VERSION"
+  [[ -n "${!enabled_key-}" ]] || set_env "$enabled_key" false
+  [[ -n "${!version_key-}" ]] || set_env "$version_key" latest
+done
+
+# Telegram is the only bridge that needs credentials before it can start.
+[[ -n "${BRIDGE_TELEGRAM_API_ID-}" ]] || set_env BRIDGE_TELEGRAM_API_ID ""
+[[ -n "${BRIDGE_TELEGRAM_API_HASH-}" ]] || set_env BRIDGE_TELEGRAM_API_HASH ""
+
+if bridge_flag_enabled BRIDGE_TELEGRAM_ENABLED; then
+  telegram_api_id="${BRIDGE_TELEGRAM_API_ID-}"
+  if [[ ! "$telegram_api_id" =~ ^[0-9]+$ ]]; then
+    telegram_api_id=""
+    if [[ -t 0 ]]; then
+      read -r -p "Enter BRIDGE_TELEGRAM_API_ID (numeric, from https://my.telegram.org/apps): " telegram_api_id || true
+    fi
+    [[ "$telegram_api_id" =~ ^[0-9]+$ ]] || {
+      echo "BRIDGE_TELEGRAM_API_ID is required and must be numeric when the Telegram bridge is enabled. Set it in $ENV_FILE or run this script interactively." >&2
+      exit 1
+    }
+    set_env BRIDGE_TELEGRAM_API_ID "$telegram_api_id"
+  fi
+
+  telegram_api_hash="${BRIDGE_TELEGRAM_API_HASH-}"
+  if [[ -z "$telegram_api_hash" || "$telegram_api_hash" == "change-me" ]]; then
+    telegram_api_hash=""
+    if [[ -t 0 ]]; then
+      read -r -s -p "Enter BRIDGE_TELEGRAM_API_HASH: " telegram_api_hash || true
+      echo
+    fi
+    [[ -n "$telegram_api_hash" ]] || {
+      echo "BRIDGE_TELEGRAM_API_HASH is required when the Telegram bridge is enabled. Set it in $ENV_FILE or run this script interactively." >&2
+      exit 1
+    }
+    set_env BRIDGE_TELEGRAM_API_HASH "$telegram_api_hash"
+  fi
+fi
+
+# Automatic double puppeting uses one shared appservice. Generate its tokens
+# when at least one bridge is enabled.
+if [[ -n "$(bridge_enabled_names)" ]]; then
+  for token_key in BRIDGE_DOUBLEPUPPET_AS_TOKEN BRIDGE_DOUBLEPUPPET_HS_TOKEN; do
+    current="${!token_key-}"
+    if [[ -z "$current" || "$current" == "change-me" ]]; then
+      current="$(generate_secret)"
+      set_env "$token_key" "$current"
+    fi
+  done
+fi
+
+# Appservice tokens are only generated for enabled bridges. os.environ values
+# are not updated by set_env(), so read the enable flags back from the file.
+for name in "${BRIDGE_NAMES[@]}"; do
+  if ! bridge_is_enabled "$name"; then
+    continue
+  fi
+  upper="$(bridge_upper "$name")"
+  for token_key in "BRIDGE_${upper}_AS_TOKEN" "BRIDGE_${upper}_HS_TOKEN"; do
+    current="${!token_key-}"
+    if [[ -z "$current" || "$current" == "change-me" ]]; then
+      current="$(generate_secret)"
+      set_env "$token_key" "$current"
+    fi
+  done
 done
 
 chmod 600 "$ENV_FILE"

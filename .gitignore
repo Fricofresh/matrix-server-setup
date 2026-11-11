@@ -17,6 +17,7 @@ config/generated/
 /element/
 /ketesa/
 /nginx/
+/bridges/
 
 # docker and system noise
 *.log

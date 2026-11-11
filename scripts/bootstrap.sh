@@ -263,4 +263,8 @@ install_file "$WELLKNOWN_DIR/client" "$WELLKNOWN_CLIENT_PATH" 644
 chmod 755 "$ROOT_DIR/element" "$ROOT_DIR/ketesa"
 chmod 755 "$ROOT_DIR/nginx/well-known" "$(dirname "$WELLKNOWN_SERVER_PATH")"
 
+# Render and install the optional bridge configs, then update the managed
+# appservice block in both the generated and runtime homeserver.yaml.
+"$ROOT_DIR/scripts/bridges.sh" configure
+
 echo "Generated config files in $OUT_DIR and copied them to the runtime paths."
