@@ -141,11 +141,7 @@ bridge_configure() {
 
 cmd="${1:-status}"
 case "$cmd" in
-  list)
-    load_env
-    bridge_status
-    ;;
-  status)
+  list | status)
     load_env
     bridge_status
     ;;

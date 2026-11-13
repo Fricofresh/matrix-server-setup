@@ -125,6 +125,13 @@ server_timezone_default() {
 
 prompt_nonempty() {
   local label="$1" default_value="${2:-}" value
+  if [[ ! -t 0 ]]; then
+    if [ -n "$default_value" ]; then
+      printf '%s' "$default_value"
+      return 0
+    fi
+    fail "$label is required, but stdin is not a terminal. Set it in .env or run ./setup.sh init interactively."
+  fi
   if [ -n "$default_value" ]; then
     read -r -p "$label [$default_value]: " value
     value="${value:-$default_value}"
@@ -136,8 +143,15 @@ prompt_nonempty() {
 }
 
 init_env() {
-  require_command openssl || true
+  if ! command -v openssl >/dev/null 2>&1; then
+    warn "openssl not found; falling back to /dev/urandom for secret generation."
+  fi
+
   if [ -f "$ENV_FILE" ]; then
+    if [[ ! -t 0 ]]; then
+      info "Keeping the existing .env (stdin is not a terminal)."
+      return
+    fi
     read -r -p ".env already exists. Replace it with newly generated values? [y/N]: " answer
     [[ "$answer" =~ ^[Yy]$ ]] || { info "Keeping the existing .env"; return; }
   fi
@@ -149,6 +163,8 @@ init_env() {
   local name bridge_answer telegram_api_id="" telegram_api_hash=""
   local -A bridge_answers=()
   domain="$(prompt_nonempty 'Base domain (for example example.com)')"
+  is_valid_domain "$domain" ||
+    fail "Base domain '$domain' is not valid. Enter a bare hostname such as example.com (no scheme, path, port, or wildcard)."
 
   detected_ip="$(server_ip_default)"
   default_ip="$detected_ip"
@@ -171,9 +187,10 @@ init_env() {
     fi
     server_ip="$(prompt_nonempty 'Public server IP (used for Coturn and the DNS A records)' "$default_ip")"
   else
-    info "SERVER_IP is needed for Coturn/TURN and the DNS A records; it is optional while Coturn is disabled."
-    read -r -p "Public server IP [${default_ip:-none}, Enter = ${default_ip:+$default_ip}]: " server_ip || true
-    server_ip="${server_ip:-$default_ip}"
+    # SERVER_IP only feeds Coturn's external-ip=; it is not needed without
+    # Coturn, so do not ask for it. ensure-env.sh auto-detects a value later.
+    server_ip=""
+    info "Skipping SERVER_IP; it is only required for Coturn."
   fi
 
   if [[ -n "$server_ip" ]] && ! is_public_ipv4 "$server_ip"; then
@@ -395,9 +412,8 @@ install_stack() {
   require_command docker
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required."
   init_env
-  bootstrap
+  # `up` runs bootstrap and validate itself, so only check Compose here.
   check
-  validate
   info "Configuration is ready. Starting the Matrix stack..."
   up
   if npm_enabled; then

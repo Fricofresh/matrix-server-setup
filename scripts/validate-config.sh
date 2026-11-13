@@ -30,6 +30,10 @@ case "${NPM_ENABLED:-false}" in
   *) NPM_ENABLED="false" ;;
 esac
 
+if [[ -d /usr/share/zoneinfo && -n "${DEFAULT_TIMEZONE:-}" && ! -e "/usr/share/zoneinfo/$DEFAULT_TIMEZONE" ]]; then
+  echo "Warning: DEFAULT_TIMEZONE '$DEFAULT_TIMEZONE' was not found in /usr/share/zoneinfo; containers may fall back to UTC." >&2
+fi
+
 bridge_enabled=()
 while IFS= read -r bridge_name; do
   [[ -n "$bridge_name" ]] && bridge_enabled+=("$bridge_name")
@@ -72,6 +76,8 @@ for var in "${required_vars[@]}"; do
 done
 
 [[ "$DOMAIN" != "example.com" ]] || fail "DOMAIN is still set to example.com"
+is_valid_domain "$DOMAIN" ||
+  fail "DOMAIN '$DOMAIN' is not a valid base domain (expected a bare hostname such as example.com)"
 
 if bridge_is_enabled telegram; then
   [[ "$BRIDGE_TELEGRAM_API_ID" =~ ^[0-9]+$ ]] || fail "BRIDGE_TELEGRAM_API_ID must be numeric when the Telegram bridge is enabled"
@@ -89,6 +95,7 @@ if [[ -n "${SERVER_IP:-}" ]]; then
   second_octet="${SERVER_IP#*.}"
   second_octet="${second_octet%%.*}"
   second_octet=$((10#${second_octet}))
+  private_ip="false"
   case "$SERVER_IP" in
     0.* | 10.* | 127.* | 169.254.* | 192.168.*) private_ip="true" ;;
     172.*)

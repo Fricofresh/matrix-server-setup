@@ -16,47 +16,10 @@ generate_secret() {
   fi
 }
 
+# Delegate to the shared implementation in scripts/bridges/common.sh so the
+# .env writer (quoting, atomic replace, permissions) has a single definition.
 set_env() {
-  local key="$1"
-  local value="$2"
-  local quoted
-  local tmp
-
-  # Single quotes are understood by both `source` and Docker Compose's .env
-  # parser, unlike bash's %q output (e.g. `foo\ bar`), which Compose reads
-  # literally. Reject the only characters that cannot be represented safely.
-  if [[ "$value" == *"'"* || "$value" == *$'\n'* ]]; then
-    echo "Value for $key must not contain single quotes or newlines." >&2
-    return 1
-  fi
-  quoted="'$value'"
-
-  tmp="$(mktemp "${ENV_FILE}.XXXXXX")"
-
-  if ! ENV_KEY="$key" ENV_VALUE="$quoted" awk '
-    BEGIN {
-      key = ENVIRON["ENV_KEY"]
-      value = ENVIRON["ENV_VALUE"]
-      found = 0
-    }
-    index($0, key "=") == 1 {
-      print key "=" value
-      found = 1
-      next
-    }
-    { print }
-    END {
-      if (!found) {
-        print key "=" value
-      }
-    }
-  ' "$ENV_FILE" >"$tmp"; then
-    rm -f "$tmp"
-    return 1
-  fi
-
-  chmod 600 "$tmp"
-  mv -f "$tmp" "$ENV_FILE"
+  set_env_value "$@"
 }
 
 remove_env() {
@@ -151,6 +114,11 @@ if [[ -z "${DOMAIN-}" || "$DOMAIN" == "example.com" ]]; then
     exit 1
   }
   set_env DOMAIN "$DOMAIN"
+fi
+
+if ! is_valid_domain "$DOMAIN"; then
+  echo "DOMAIN '$DOMAIN' is not a valid base domain. Enter a bare hostname such as example.com (no scheme, path, port, or wildcard)." >&2
+  exit 1
 fi
 
 # SERVER_IP is only consumed by Coturn (external-ip= in turnserver.conf) and

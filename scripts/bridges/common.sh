@@ -54,6 +54,27 @@ bridge_validate_name() {
   fi
 }
 
+# Accept a bare DNS name such as example.com. Reject schemes, paths, ports,
+# wildcards, and empty labels so DOMAIN cannot corrupt the generated URLs or
+# Synapse's server_name.
+is_valid_domain() {
+  local domain="${1:-}"
+  local label
+  local -a labels=()
+
+  [[ ${#domain} -ge 4 && ${#domain} -le 253 ]] || return 1
+  [[ "$domain" =~ ^[A-Za-z0-9.-]+$ ]] || return 1
+  [[ "$domain" != .* && "$domain" != *. && "$domain" != *..* ]] || return 1
+
+  IFS='.' read -r -a labels <<<"$domain"
+  ((${#labels[@]} >= 2)) || return 1
+
+  for label in "${labels[@]}"; do
+    [[ ${#label} -le 63 ]] || return 1
+    [[ "$label" =~ ^[A-Za-z0-9]([A-Za-z0-9-]*[A-Za-z0-9])?$ ]] || return 1
+  done
+}
+
 bridge_flag_enabled() {
   local key="$1"
   local value="${!key-}"

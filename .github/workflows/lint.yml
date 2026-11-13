@@ -12,9 +12,12 @@ jobs:
 
       - name: Bash syntax check
         run: |
-          for file in setup.sh scripts/*.sh scripts/bridges/*.sh; do
+          for file in setup.sh scripts/*.sh scripts/bridges/*.sh tests/*.sh; do
             bash -n "$file"
           done
+
+      - name: Shell helper tests
+        run: tests/test-common.sh
 
       - name: ShellCheck
         uses: ludeeus/action-shellcheck@2.0.0
