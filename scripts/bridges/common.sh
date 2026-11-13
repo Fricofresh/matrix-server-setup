@@ -90,8 +90,9 @@ bridge_enabled_names() {
 
 # Update a key in .env using the same single-quoted representation as
 # scripts/ensure-env.sh. Single quotes are understood by both `source` and the
-# Docker Compose .env parser.
-bridge_set_env() {
+# Docker Compose .env parser. This is also used by setup.sh when it copies
+# .env.example to .env.
+set_env_value() {
   local key="$1"
   local value="$2"
   local quoted
@@ -150,7 +151,7 @@ bridge_ensure_tokens() {
     current="${!key-}"
     if [[ -z "$current" || "$current" == "change-me" ]]; then
       current="$(bridge_generate_secret)"
-      bridge_set_env "$key" "$current"
+      set_env_value "$key" "$current"
     fi
     printf -v "$key" '%s' "$current"
   done
@@ -166,7 +167,7 @@ bridge_ensure_doublepuppet_tokens() {
     current="${!key-}"
     if [[ -z "$current" || "$current" == "change-me" ]]; then
       current="$(bridge_generate_secret)"
-      bridge_set_env "$key" "$current"
+      set_env_value "$key" "$current"
     fi
     printf -v "$key" '%s' "$current"
   done

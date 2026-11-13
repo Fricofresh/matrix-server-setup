@@ -258,7 +258,7 @@ BRIDGE_SLACK_VERSION=latest
 BRIDGE_IRC_VERSION=latest
 ```
 
-`change-me` values are replaced with random secrets by `bootstrap`. `.env` is written with mode `600`. `TURN_SHARED_SECRET` is only required and only rendered into the configuration when `COTURN_ENABLED=true`; the guided setup asks before enabling Coturn and defaults to No.
+`./setup.sh init` copies `.env.example` to `.env` and then replaces the deployment-specific values, so `.env.example` is the single source of truth for the variable list, comments, and defaults. `change-me` secret values are replaced with random secrets by `init` or `bootstrap`. `.env` is written with mode `600`. `TURN_SHARED_SECRET` is only required and only rendered into the configuration when `COTURN_ENABLED=true`; the guided setup asks before enabling Coturn and defaults to No.
 
 Each bridge has a `BRIDGE_<NAME>_ENABLED` flag. When it is `true`, `bootstrap` generates the two appservice tokens (`BRIDGE_<NAME>_AS_TOKEN` and `BRIDGE_<NAME>_HS_TOKEN`) if they are missing or still set to `change-me`, renders `config/generated/bridges/<name>/config.yaml` and `registration.yaml`, and adds the registration to Synapse. Telegram additionally requires `BRIDGE_TELEGRAM_API_ID` (numeric) and `BRIDGE_TELEGRAM_API_HASH`; the guided setup asks for them when Telegram is enabled. The other bridges only need their enabled flag.
 

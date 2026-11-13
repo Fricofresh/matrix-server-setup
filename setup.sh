@@ -225,66 +225,32 @@ init_env() {
   fi
 
   umask 077
-  cat >"$ENV_FILE" <<EOF
-DOMAIN=$domain
-SERVER_IP=$server_ip
-DEFAULT_TIMEZONE=$timezone
-COTURN_ENABLED=$coturn_enabled
-NPM_ENABLED=$npm_enabled
-NPM_DB_HOST=$npm_db_host
-NPM_DB_PORT=3306
-NPM_DB_USER=npm
-NPM_DB_NAME=npm
+  [[ -f "$ROOT_DIR/.env.example" ]] || fail "Missing $ROOT_DIR/.env.example"
 
-# Optional Matrix bridges. Enable or disable them later with
-# ./setup.sh bridge-enable/disable <name>. The appservice tokens are generated
-# by bootstrap when the bridge is enabled.
-BRIDGE_TELEGRAM_ENABLED=${bridge_answers[telegram]}
-BRIDGE_WHATSAPP_ENABLED=${bridge_answers[whatsapp]}
-BRIDGE_SIGNAL_ENABLED=${bridge_answers[signal]}
-BRIDGE_SLACK_ENABLED=${bridge_answers[slack]}
-BRIDGE_IRC_ENABLED=${bridge_answers[irc]}
-BRIDGE_TELEGRAM_API_ID=$telegram_api_id
-BRIDGE_TELEGRAM_API_HASH=$telegram_api_hash
-BRIDGE_DOUBLEPUPPET_AS_TOKEN=change-me
-BRIDGE_DOUBLEPUPPET_HS_TOKEN=change-me
-BRIDGE_TELEGRAM_AS_TOKEN=change-me
-BRIDGE_TELEGRAM_HS_TOKEN=change-me
-BRIDGE_WHATSAPP_AS_TOKEN=change-me
-BRIDGE_WHATSAPP_HS_TOKEN=change-me
-BRIDGE_SIGNAL_AS_TOKEN=change-me
-BRIDGE_SIGNAL_HS_TOKEN=change-me
-BRIDGE_SLACK_AS_TOKEN=change-me
-BRIDGE_SLACK_HS_TOKEN=change-me
-BRIDGE_IRC_AS_TOKEN=change-me
-BRIDGE_IRC_HS_TOKEN=change-me
+  # .env.example is the source of truth for the full variable list, comments,
+  # and defaults. Copy it, then replace only the values collected above (plus
+  # the generated secrets).
+  install -m 600 "$ROOT_DIR/.env.example" "$ENV_FILE"
 
-# Used when NPM is disabled so an external reverse proxy can reach the
-# web client, admin UI, and well-known files on localhost.
-ELEMENT_PORT=8081
-KETESA_PORT=8082
-WELLKNOWN_PORT=8083
+  set_env_value DOMAIN "$domain"
+  set_env_value SERVER_IP "$server_ip"
+  set_env_value DEFAULT_TIMEZONE "$timezone"
+  set_env_value COTURN_ENABLED "$coturn_enabled"
+  set_env_value NPM_ENABLED "$npm_enabled"
+  set_env_value NPM_DB_HOST "$npm_db_host"
 
-POSTGRES_PASSWORD=$(random_password)
-NPM_DB_PASSWORD=$(random_password)
-TURN_SHARED_SECRET=$(random_secret)
-SYNAPSE_MACAROON_SECRET=$(random_secret)
-SYNAPSE_FORM_SECRET=$(random_secret)
-SYNAPSE_REGISTRATION_SECRET=$(random_secret)
+  for name in "${BRIDGE_NAMES[@]}"; do
+    set_env_value "BRIDGE_$(bridge_upper "$name")_ENABLED" "${bridge_answers[$name]}"
+  done
+  set_env_value BRIDGE_TELEGRAM_API_ID "$telegram_api_id"
+  set_env_value BRIDGE_TELEGRAM_API_HASH "$telegram_api_hash"
 
-SYNAPSE_VERSION=v1.131.0
-POSTGRES_VERSION=16.4
-ELEMENT_VERSION=v1.11.92
-NPM_VERSION=2.12.3
-COTURN_VERSION=4.18.0
-KETESA_VERSION=latest
-NGINX_VERSION=alpine
-BRIDGE_TELEGRAM_VERSION=latest
-BRIDGE_WHATSAPP_VERSION=latest
-BRIDGE_SIGNAL_VERSION=latest
-BRIDGE_SLACK_VERSION=latest
-BRIDGE_IRC_VERSION=latest
-EOF
+  set_env_value POSTGRES_PASSWORD "$(random_password)"
+  set_env_value NPM_DB_PASSWORD "$(random_password)"
+  set_env_value TURN_SHARED_SECRET "$(random_secret)"
+  set_env_value SYNAPSE_MACAROON_SECRET "$(random_secret)"
+  set_env_value SYNAPSE_FORM_SECRET "$(random_secret)"
+  set_env_value SYNAPSE_REGISTRATION_SECRET "$(random_secret)"
 
   chmod 600 "$ENV_FILE"
   sync_external_proxy_override

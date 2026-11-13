@@ -65,7 +65,7 @@ bridge_enable() {
   if bridge_is_enabled "$name"; then
     bridge_info "The $name bridge is already enabled."
   else
-    bridge_set_env "$key" true
+    set_env_value "$key" true
     printf -v "$key" '%s' true
     bridge_info "Enabled the $name bridge in $ENV_FILE."
   fi
@@ -97,7 +97,7 @@ bridge_disable() {
   key="BRIDGE_$(bridge_upper "$name")_ENABLED"
 
   if bridge_is_enabled "$name"; then
-    bridge_set_env "$key" false
+    set_env_value "$key" false
     printf -v "$key" '%s' false
     bridge_info "Disabled the $name bridge in $ENV_FILE."
   else
