@@ -536,6 +536,8 @@ Run the import as a superuser (the default `synapse` role of the bundled image i
 - The old schema is applied as-is. Do not let the new Synapse version create its schema first, or the restored `schema_version` rows will no longer match the tables. Synapse applies any remaining migrations on first start.
 - The generated bridge config uses SQLite. To keep the imported `signal`/`telegram`/`whatsapp` data, set each bridge's `database` block to `type: postgres` with a matching `uri`. Remember that `./setup.sh bootstrap` re-renders `bridges/<name>/config.yaml` from the template, so persist the change there.
 - The database is only part of the state. Copy `synapse-data/signing.key` (the server identity), `synapse-data/media_store/`, `.env`, and the bridge session files as well. Keep the old server running until the new one is verified.
+- `pg_dump` from the August 2025 PostgreSQL releases onwards emits `\restrict`/`\unrestrict`, which older `psql` clients reject with `invalid command \restrict`. The importer strips these meta-commands automatically, so it works with any client; set `SANITIZE_RESTRICT=0` to keep them. With the default `POSTGRES_VERSION=latest` the bundled client is new enough and does not need this, but it matters if you pin an older image such as `16.4`.
+- `POSTGRES_VERSION=latest` follows the newest PostgreSQL major. If `postgres-data/` was already initialized by an older major, the container will refuse to start. For a migration the target database is empty anyway: stop the stack, remove `postgres-data/`, and let the current image initialize it. Pin a specific version if you need to keep an existing data directory.
 
 ## Troubleshooting
 
