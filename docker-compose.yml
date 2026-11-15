@@ -6,9 +6,13 @@ name: matrix
 # service is still gated behind its own profile, so `docker compose up` only
 # starts the core services unless setup.sh or the operator enables a profile.
 include:
-  - docker-compose.npm.yml
-  - docker-compose.coturn.yml
-  - docker-compose.bridges.yml
+  - compose-files/docker-compose.npm.yml
+  - compose-files/docker-compose.coturn.yml
+  - compose-files/docker-compose.telegram.yml
+  - compose-files/docker-compose.whatsapp.yml
+  - compose-files/docker-compose.signal.yml
+  - compose-files/docker-compose.slack.yml
+  - compose-files/docker-compose.irc.yml
 
 x-logging: &default-logging
   driver: json-file

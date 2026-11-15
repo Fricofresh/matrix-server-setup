@@ -1,0 +1,37 @@
+# Optional Matrix bridges.
+#
+# Imported by docker-compose.yml. setup.sh enables the matching
+# "bridge-<name>" profile only when BRIDGE_<NAME>_ENABLED=true in .env. Each
+# bridge keeps its SQLite database and generated config in bridges/<name>/.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+# Shared settings for the optional mautrix bridge containers.
+x-bridge-defaults: &bridge-defaults
+  restart: unless-stopped
+  depends_on:
+    synapse:
+      condition: service_healthy
+  environment:
+    TZ: ${DEFAULT_TIMEZONE}
+  logging: *default-logging
+  networks:
+    - matrix
+
+services:
+  bridge-signal:
+    <<: *bridge-defaults
+    image: dock.mau.dev/mautrix/signal:${BRIDGE_SIGNAL_VERSION:-latest}
+    profiles: ["bridge-signal"]
+    volumes:
+      - ./bridges/signal:/data
+
+# Declared here as well so this file can be validated or imported on its own.
+# Compose merges it with the identical definition in docker-compose.yml.
+networks:
+  matrix:
+    driver: bridge
