@@ -82,6 +82,37 @@ assert_fail "treats an unset flag as disabled" bridge_flag_enabled BRIDGE_UNKNOW
 
 assert_eq "lists only enabled bridges" "telegram" "$(bridge_enabled_names)"
 
+# --- bridge admins ----------------------------------------------------------
+assert_ok "accepts a bridge admin user ID" is_valid_matrix_user_id '@alice:example.com'
+for mxid in "" "alice" "@alice" "@:example.com" "@alice:" "@al ice:example.com" "@alice:example..com" '@alice":example.com' "@alice\\:example.com"; do
+  assert_fail "rejects bridge admin user ID '$mxid'" is_valid_matrix_user_id "$mxid"
+done
+
+BRIDGE_ADMIN_USERS='@alice:example.com @bob:example.com'
+export BRIDGE_ADMIN_USERS
+assert_eq "lists bridge admins" "@alice:example.com
+@bob:example.com" "$(bridge_admin_users)"
+assert_eq "renders bridge admin permissions" '        "@alice:example.com": admin
+        "@bob:example.com": admin' "$(bridge_render_admin_permissions)"
+
+bridge_add_admin_user '@carol:example.com'
+assert_eq "appends a bridge admin to .env" \
+  "BRIDGE_ADMIN_USERS='@alice:example.com @bob:example.com @carol:example.com'" \
+  "$(grep '^BRIDGE_ADMIN_USERS=' "$ENV_FILE")"
+
+bridge_add_admin_user '@alice:example.com'
+assert_eq "does not duplicate an existing bridge admin" \
+  "BRIDGE_ADMIN_USERS='@alice:example.com @bob:example.com @carol:example.com'" \
+  "$(grep '^BRIDGE_ADMIN_USERS=' "$ENV_FILE")"
+
+assert_fail "rejects an invalid bridge admin" bridge_add_admin_user "not-a-user"
+
+BRIDGE_ADMIN_USERS='@alice:example.com not-a-user'
+export BRIDGE_ADMIN_USERS
+assert_eq "ignores invalid bridge admins when rendering" \
+  '        "@alice:example.com": admin' \
+  "$(bridge_render_admin_permissions 2>/dev/null)"
+
 # --- bridge name validation -------------------------------------------------
 assert_ok "accepts a known bridge" bridge_validate_name telegram
 assert_fail "rejects an unknown bridge" bridge_validate_name nope

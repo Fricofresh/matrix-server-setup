@@ -261,6 +261,10 @@ done
 [[ -n "${BRIDGE_TELEGRAM_API_ID-}" ]] || set_env BRIDGE_TELEGRAM_API_ID ""
 [[ -n "${BRIDGE_TELEGRAM_API_HASH-}" ]] || set_env BRIDGE_TELEGRAM_API_HASH ""
 
+# Optional list of local users who get the "admin" permission on every enabled
+# bridge. Keep the key present so ./setup.sh adduser can append to it.
+grep -q '^BRIDGE_ADMIN_USERS=' "$ENV_FILE" || set_env BRIDGE_ADMIN_USERS ""
+
 if bridge_flag_enabled BRIDGE_TELEGRAM_ENABLED; then
   telegram_api_id="${BRIDGE_TELEGRAM_API_ID-}"
   if [[ ! "$telegram_api_id" =~ ^[0-9]+$ ]]; then

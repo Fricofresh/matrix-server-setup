@@ -79,6 +79,14 @@ done
 is_valid_domain "$DOMAIN" ||
   fail "DOMAIN '$DOMAIN' is not a valid base domain (expected a bare hostname such as example.com)"
 
+while IFS= read -r admin_mxid; do
+  [[ -n "$admin_mxid" ]] || continue
+  is_valid_matrix_user_id "$admin_mxid" ||
+    fail "BRIDGE_ADMIN_USERS entry '$admin_mxid' is not a valid Matrix user ID"
+  [[ "${admin_mxid#*:}" == "$DOMAIN" ]] ||
+    fail "BRIDGE_ADMIN_USERS entry '$admin_mxid' must be on $DOMAIN"
+done < <(bridge_admin_users)
+
 if bridge_is_enabled telegram; then
   [[ "$BRIDGE_TELEGRAM_API_ID" =~ ^[0-9]+$ ]] || fail "BRIDGE_TELEGRAM_API_ID must be numeric when the Telegram bridge is enabled"
 fi
@@ -207,6 +215,11 @@ for bridge_name in "${bridge_enabled[@]}"; do
     fail "$bridge_name registration has the wrong alias namespace"
   grep -Fq "\"as_token:${BRIDGE_DOUBLEPUPPET_AS_TOKEN}\"" "$config_path" ||
     fail "$bridge_name config does not use the shared double-puppeting appservice"
+  while IFS= read -r admin_mxid; do
+    [[ -n "$admin_mxid" ]] || continue
+    grep -Fq "        \"${admin_mxid}\": admin" "$config_path" ||
+      fail "$bridge_name config is missing the admin permission for $admin_mxid"
+  done < <(bridge_admin_users)
 done
 
 if ((${#bridge_enabled[@]} > 0)); then

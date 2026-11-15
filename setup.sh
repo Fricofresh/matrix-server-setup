@@ -39,7 +39,7 @@ Usage:
   ./setup.sh ps              Show container status
   ./setup.sh shell-synapse   Open a shell in Synapse
   ./setup.sh shell-npm       Open a shell in Nginx Proxy Manager
-  ./setup.sh adduser         Create a Matrix user in Synapse (optionally as admin)
+  ./setup.sh adduser         Create a Matrix user (optionally Synapse and bridge admin)
   ./setup.sh bridges         Show bridge status and management commands
   ./setup.sh bridge-enable NAME   Enable and start a bridge (telegram, whatsapp, signal, slack, irc)
   ./setup.sh bridge-disable NAME  Disable a bridge and remove its container (data is kept)
@@ -281,6 +281,14 @@ require_env() {
   [ -f "$ENV_FILE" ] || fail "Missing .env. Run ./setup.sh init first."
 }
 
+load_env() {
+  require_env
+  set -a
+  # shellcheck source=/dev/null
+  source "$ENV_FILE"
+  set +a
+}
+
 coturn_enabled() {
   local value=""
 
@@ -391,21 +399,73 @@ help_synapse() {
 }
 
 add_user() {
-  require_env
+  load_env
 
   local admin_flag="--no-admin"
+  local bridge_admin="false"
+  local username=""
+  local mxid=""
+  local localpart=""
   local answer=""
+  local name=""
+  local domain_part=""
+  local enabled_bridges=""
+  local -a register_args=()
+
+  enabled_bridges="$(bridge_enabled_names | tr '\n' ' ')"
+  enabled_bridges="${enabled_bridges% }"
 
   if [[ -t 0 ]]; then
-    read -r -p "Create this user as a Synapse admin? [y/N]: " answer || true
+    read -r -p "Username (localpart or full @user:${DOMAIN}): " username || true
+    if [[ -n "$username" ]]; then
+      if [[ "$username" == @*:* ]]; then
+        mxid="$username"
+        domain_part="${mxid#*:}"
+        [[ "$domain_part" == "$DOMAIN" ]] ||
+          fail "The bridge-admin user must be on $DOMAIN."
+        localpart="${mxid#@}"
+        localpart="${localpart%%:*}"
+      else
+        localpart="$username"
+        mxid="@${localpart}:${DOMAIN}"
+      fi
+      [[ "$localpart" =~ ^[A-Za-z0-9._=/-]+$ ]] ||
+        fail "Invalid username '$username'."
+
+      read -r -p "Create this user as a Synapse admin? [y/N]: " answer || true
+      case "$answer" in
+        [yY] | [yY][eE][sS]) admin_flag="--admin" ;;
+      esac
+
+      if [[ -n "$enabled_bridges" ]]; then
+        answer=""
+        read -r -p "Make ${mxid} an admin for the enabled bridges (${enabled_bridges})? [y/N]: " answer || true
+        case "$answer" in
+          [yY] | [yY][eE][sS]) bridge_admin="true" ;;
+        esac
+      fi
+    fi
   fi
 
-  case "$answer" in
-    [yY] | [yY][eE][sS]) admin_flag="--admin" ;;
-  esac
+  register_args=(-c /data/homeserver.yaml "$admin_flag")
+  if [[ -n "$localpart" ]]; then
+    register_args+=(-u "$localpart")
+  fi
+  register_args+=(http://localhost:8008)
 
-  compose exec synapse \
-    register_new_matrix_user -c /data/homeserver.yaml "$admin_flag" http://localhost:8008
+  compose exec synapse register_new_matrix_user "${register_args[@]}"
+
+  if [[ "$bridge_admin" == "true" ]]; then
+    bridge_add_admin_user "$mxid"
+    "$ROOT_DIR/scripts/bridges.sh" configure
+    while IFS= read -r name; do
+      [[ -n "$name" ]] || continue
+      if [[ "$(bridge_container_status "$name")" == "running" ]]; then
+        compose restart "bridge-$name"
+      fi
+    done < <(bridge_enabled_names)
+    success "Granted bridge admin permission to $mxid for: $enabled_bridges."
+  fi
 }
 
 install_stack() {

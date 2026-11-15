@@ -199,7 +199,7 @@ Or run the steps individually:
 ./setup.sh ps              # show container status
 ./setup.sh shell-synapse   # shell in the Synapse container
 ./setup.sh shell-npm       # shell in the Nginx Proxy Manager container (NPM must be enabled)
-./setup.sh adduser         # create a Matrix user (asks about admin)
+./setup.sh adduser         # create a Matrix user (asks about Synapse and bridge admin)
 ./setup.sh bridges         # show bridge status and management commands
 ./setup.sh bridge-enable NAME   # enable, configure, and start a bridge
 ./setup.sh bridge-disable NAME  # disable a bridge and remove its container (data is kept)
@@ -239,6 +239,9 @@ BRIDGE_IRC_ENABLED=false
 # Required when BRIDGE_TELEGRAM_ENABLED=true.
 BRIDGE_TELEGRAM_API_ID=
 BRIDGE_TELEGRAM_API_HASH=
+# Optional space-separated Matrix user IDs that get admin permission on every
+# enabled bridge (for example '@alice:example.com @bob:example.com').
+BRIDGE_ADMIN_USERS=
 # Shared automatic double-puppeting appservice, generated when any bridge is
 # enabled. The per-bridge appservice tokens are generated for enabled bridges.
 BRIDGE_DOUBLEPUPPET_AS_TOKEN=change-me
@@ -427,6 +430,16 @@ The bridge config uses SQLite (`sqlite3-fk-wal`) so no extra PostgreSQL database
 
 Automatic double puppeting is enabled through a shared, non-exclusive `doublepuppet` appservice. It lets messages sent from Matrix use the user's real Matrix account instead of a ghost, and is safe to share across all bridges on this homeserver. If you ever rotate `BRIDGE_DOUBLEPUPPET_AS_TOKEN`, run `./setup.sh bootstrap` and restart Synapse.
 
+#### Bridge admins
+
+The generated bridge config gives every local user the mautrix `user` permission and remote users only `relay`. To give one or more local users the `admin` permission on every enabled bridge, list their full Matrix user IDs in `BRIDGE_ADMIN_USERS`:
+
+```dotenv
+BRIDGE_ADMIN_USERS='@alice:example.com @bob:example.com'
+```
+
+Then run `./setup.sh bootstrap` and restart the enabled bridge containers, or run `./setup.sh bridge-enable <name>` for each bridge. `./setup.sh adduser` adds the new user automatically when you answer yes to the bridge-admin prompt. The bridge `admin` permission lets the user run bridge management commands; it is separate from the Synapse admin flag.
+
 #### Logging in
 
 Open a private chat with the bridge bot in Element (or any Matrix client) and follow its instructions:
@@ -447,7 +460,7 @@ After the stack is running:
 ./setup.sh adduser
 ```
 
-The command asks for a username and password and then asks whether the user should be a Synapse admin. It uses Synapse's native `register_new_matrix_user` tool and the `registration_shared_secret` from the generated config.
+The command asks for a username and password, whether the user should be a Synapse admin, and, when at least one bridge is enabled, whether the user should also be a bridge admin. Bridge admin permission is stored in `BRIDGE_ADMIN_USERS` in `.env` and applied to every enabled bridge. It uses Synapse's native `register_new_matrix_user` tool and the `registration_shared_secret` from the generated config.
 
 ## Federation
 

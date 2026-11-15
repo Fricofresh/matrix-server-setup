@@ -31,6 +31,7 @@ bridge:
     permissions:
         "*": relay
         "${BRIDGE_DOMAIN}": user
+${BRIDGE_ADMIN_PERMISSIONS}
 
 matrix:
     federate_rooms: true

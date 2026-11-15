@@ -159,6 +159,77 @@ bridge_generate_secret() {
   fi
 }
 
+is_valid_matrix_user_id() {
+  local mxid="${1:-}"
+  local localpart domain
+
+  [[ "$mxid" == @*:* ]] || return 1
+  localpart="${mxid#@}"
+  localpart="${localpart%%:*}"
+  domain="${mxid#*:}"
+
+  [[ "$localpart" =~ ^[A-Za-z0-9._=/-]+$ ]] || return 1
+  is_valid_domain "$domain"
+}
+
+# Print the configured bridge admin user IDs, one per line.
+bridge_admin_users() {
+  local value="${BRIDGE_ADMIN_USERS-}"
+  local user
+  local -a users=()
+
+  if [[ -z "$value" && -f "$ENV_FILE" ]]; then
+    value="$(sed -n 's/^BRIDGE_ADMIN_USERS=//p' "$ENV_FILE" | tail -n 1)"
+    value="${value#\'}"
+    value="${value%\'}"
+    value="${value#\"}"
+    value="${value%\"}"
+  fi
+
+  read -r -a users <<<"$value" || true
+  for user in "${users[@]}"; do
+    [[ -n "$user" ]] && printf '%s\n' "$user"
+  done
+}
+
+# Append a user ID to BRIDGE_ADMIN_USERS in .env, preserving the existing list.
+bridge_add_admin_user() {
+  local mxid="${1:-}"
+  local user
+  local -a users=()
+
+  is_valid_matrix_user_id "$mxid" || bridge_die "Invalid Matrix user ID '$mxid'."
+  [[ -n "${ENV_FILE-}" ]] || bridge_die "ENV_FILE is not set."
+
+  while IFS= read -r user; do
+    [[ -n "$user" ]] || continue
+    users+=("$user")
+    if [[ "$user" == "$mxid" ]]; then
+      export BRIDGE_ADMIN_USERS="${users[*]}"
+      return 0
+    fi
+  done < <(bridge_admin_users)
+
+  users+=("$mxid")
+  set_env_value BRIDGE_ADMIN_USERS "${users[*]}"
+  export BRIDGE_ADMIN_USERS="${users[*]}"
+}
+
+# Render the permissions entries for BRIDGE_ADMIN_USERS. The leading spaces
+# match the indentation of the permissions block in the bridge config template.
+bridge_render_admin_permissions() {
+  local mxid
+
+  while IFS= read -r mxid; do
+    [[ -n "$mxid" ]] || continue
+    if is_valid_matrix_user_id "$mxid"; then
+      printf '        "%s": admin\n' "$mxid"
+    else
+      bridge_warn "Ignoring invalid BRIDGE_ADMIN_USERS entry '$mxid' (expected a full Matrix user ID)."
+    fi
+  done < <(bridge_admin_users)
+}
+
 # Generate appservice tokens for a bridge if they are missing or still have
 # the .env.example placeholder. Values are also exported in the current shell.
 bridge_ensure_tokens() {
@@ -268,6 +339,7 @@ bridge_generate_bridge() {
   local title
   local domain_regex
   local network_config
+  local admin_permissions
   local out_dir
   local template_dir
   local doublepuppet_as_token="${BRIDGE_DOUBLEPUPPET_AS_TOKEN-}"
@@ -283,6 +355,7 @@ bridge_generate_bridge() {
   title="${BRIDGE_TITLES[$name]}"
   domain_regex="${DOMAIN//./\\.}"
   network_config="$(bridge_network_config "$name")"
+  admin_permissions="$(bridge_render_admin_permissions)"
   out_dir="$BRIDGE_ROOT_DIR/config/generated/bridges/$name"
   template_dir="$BRIDGE_ROOT_DIR/config/templates"
 
@@ -309,6 +382,7 @@ bridge_generate_bridge() {
     "BRIDGE_COMMAND_PREFIX=$prefix" \
     "BRIDGE_DATABASE_URI=file:/data/mautrix-$name.db?_txlock=immediate" \
     "BRIDGE_DOUBLEPUPPET_AS_TOKEN=$doublepuppet_as_token" \
+    "BRIDGE_ADMIN_PERMISSIONS=$admin_permissions" \
     "BRIDGE_NETWORK_CONFIG=$network_config"
 
   bridge_render_file \
