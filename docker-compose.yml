@@ -64,7 +64,7 @@ services:
       # This only applies when PostgreSQL initialises a fresh data directory.
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
     volumes:
-      - ./postgres-data:/var/lib/postgresql/data
+      - ./postgres-data:/var/lib/postgresql/18/docker
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U synapse -d synapse"]
       interval: 10s
@@ -102,7 +102,7 @@ services:
       - ./synapse-data/signing.key:/data/signing.key:ro
       - ./synapse-data/:/data
     ports:
-      - "127.0.0.1:8008:8008"
+      - "8008:8008"
     healthcheck:
       test:
         [
