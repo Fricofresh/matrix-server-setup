@@ -1,0 +1,40 @@
+# Optional STUN/TURN relay.
+#
+# Imported by docker-compose.yml. setup.sh enables the "coturn" profile only
+# when COTURN_ENABLED=true in .env.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  coturn:
+    image: coturn/coturn:${COTURN_VERSION}
+    profiles: ["coturn"]
+    restart: unless-stopped
+    environment:
+      TZ: ${DEFAULT_TIMEZONE}
+    ports:
+      - "3478:3478/tcp"
+      - "3478:3478/udp"
+      - "49160-49200:49160-49200/udp"
+    volumes:
+      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+    command: ["-c", "/etc/coturn/turnserver.conf"]
+    healthcheck:
+      # The official image has no nc/netcat, so use bash's /dev/tcp support.
+      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/3478'"]
+      interval: 15s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+    networks:
+      - matrix
+
+# Declared here as well so this file can be validated or imported on its own.
+# Compose merges it with the identical definition in docker-compose.yml.
+networks:
+  matrix:
+    driver: bridge

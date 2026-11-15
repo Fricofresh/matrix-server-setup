@@ -29,6 +29,9 @@ jobs:
         run: |
           docker compose --env-file .env.example config -q
           docker compose --env-file .env.example -f docker-compose.yml -f config/compose/external-proxy.override.yml config -q
+          for file in docker-compose.npm.yml docker-compose.coturn.yml docker-compose.bridges.yml; do
+            docker compose --env-file .env.example -f "$file" config -q
+          done
           docker compose --env-file .env.example --profile npm config -q
           docker compose --env-file .env.example --profile coturn config -q
           for bridge in telegram whatsapp signal slack irc; do

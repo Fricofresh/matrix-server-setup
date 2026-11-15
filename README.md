@@ -81,7 +81,7 @@ The homeserver is `matrix.DOMAIN`, while the Matrix `server_name` is `DOMAIN`. F
 ## Requirements
 
 - Docker Engine
-- Docker Compose v2 (`docker compose`)
+- Docker Compose v2.20 or newer (`docker compose`; `include` support is required)
 - A public VPS/server with ports 80 and 443 open
 - If Coturn is enabled: ports 3478 (TCP/UDP) and 49160-49200/UDP open
 - If NPM is enabled: an external MySQL/MariaDB database (NPM has no SQLite mode)
@@ -91,6 +91,29 @@ The homeserver is `matrix.DOMAIN`, while the Matrix `server_name` is `DOMAIN`. F
 - Standard Linux utilities (`awk`, `base64`, `dd`, `od`) and optionally `openssl` for secret generation
 - Optional: `jq` or `python3` for extra JSON/YAML validation
 - Root access (the scripts use `sudo`; the deploying user does not need to be in the `docker` group)
+
+## Compose file layout
+
+The stack is split across several Compose files so the optional services are easy to find and maintain:
+
+| File | Contents | Loaded by |
+| --- | --- | --- |
+| `docker-compose.yml` | Core stack: PostgreSQL, Synapse, Ketesa, Element, and the well-known service | Always |
+| `docker-compose.npm.yml` | Nginx Proxy Manager (`npm` profile) | `include` in `docker-compose.yml` |
+| `docker-compose.coturn.yml` | STUN/TURN relay (`coturn` profile) | `include` in `docker-compose.yml` |
+| `docker-compose.bridges.yml` | mautrix bridges (`bridge-<name>` profiles) | `include` in `docker-compose.yml` |
+| `docker-compose.override.yml` | Generated external-proxy port mappings (created when NPM is disabled) | Docker Compose auto-loads override files |
+| `config/compose/external-proxy.override.yml` | Source template for the generated override | `setup.sh` |
+
+`docker-compose.yml` imports the optional files with Compose's `include` directive, so plain `docker compose ...` commands still see the full model. Optional services use profiles and only start when their profile is active:
+
+```bash
+docker compose --profile npm up -d
+docker compose --profile coturn up -d
+docker compose --profile bridge-telegram up -d
+```
+
+`./setup.sh up` enables the profiles automatically based on `.env` (`NPM_ENABLED`, `COTURN_ENABLED`, and `BRIDGE_<NAME>_ENABLED`). Edit the core stack in `docker-compose.yml` and an optional service in its dedicated file.
 
 ## DNS records
 
@@ -169,7 +192,7 @@ Or run the steps individually:
 ./setup.sh init            # create .env interactively with random secrets
 ./setup.sh bootstrap       # generate .env, config/generated/*, and runtime copies
 ./setup.sh validate        # validate env vars and generated config
-./setup.sh check           # validate docker-compose.yml
+./setup.sh check           # validate the Compose configuration
 ./setup.sh up              # bootstrap + validate + start
 ./setup.sh down            # stop the stack
 ./setup.sh logs            # tail logs from all services
@@ -293,7 +316,7 @@ client_max_body_size 0;
 
 ### NPM admin UI (optional)
 
-The NPM admin UI port (`81`) is commented out in `docker-compose.yml` by default. To use it:
+The NPM admin UI port (`81`) is commented out in `docker-compose.npm.yml` by default. To use it:
 
 1. Uncomment `- "81:81"` in the `npm` service.
 2. Run `./setup.sh up`.

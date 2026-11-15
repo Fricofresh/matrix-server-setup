@@ -1,0 +1,50 @@
+# Optional Nginx Proxy Manager reverse proxy.
+#
+# Imported by docker-compose.yml. setup.sh enables the "npm" profile only when
+# NPM_ENABLED=true in .env. When NPM is disabled, the external-proxy override
+# file is used instead and this service stays stopped.
+
+x-logging: &default-logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+services:
+  npm:
+    image: jc21/nginx-proxy-manager:${NPM_VERSION}
+    restart: unless-stopped
+    ports:
+      - "80:80"
+      - "443:443"
+      # Optional Nginx Proxy Manager admin UI (http://SERVER_IP:81).
+      # Enable only temporarily and only from a trusted network.
+      # - "81:81"
+    environment:
+      TZ: ${DEFAULT_TIMEZONE}
+      DB_MYSQL_HOST: ${NPM_DB_HOST}
+      DB_MYSQL_PORT: ${NPM_DB_PORT:-3306}
+      DB_MYSQL_USER: ${NPM_DB_USER:-npm}
+      DB_MYSQL_PASSWORD: ${NPM_DB_PASSWORD}
+      DB_MYSQL_NAME: ${NPM_DB_NAME:-npm}
+      DISABLE_IPV6: "true"
+    volumes:
+      - ./npm/data:/data
+      - ./npm/letsencrypt:/etc/letsencrypt
+    # NPM requires an external MySQL/MariaDB database. No database container
+    # is bundled; set NPM_DB_HOST and the credentials in .env.
+    healthcheck:
+      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:81 >/dev/null || exit 1"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+    logging: *default-logging
+    networks:
+      - matrix
+    profiles: ["npm"]
+
+# Declared here as well so this file can be validated or imported on its own.
+# Compose merges it with the identical definition in docker-compose.yml.
+networks:
+  matrix:
+    driver: bridge

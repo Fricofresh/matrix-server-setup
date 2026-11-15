@@ -1,57 +1,22 @@
 name: matrix
 
+# Optional service groups live in their own compose files so this file only
+# describes the core stack. Compose imports them here, which keeps plain
+# `docker compose ...` commands working from the project root. Each optional
+# service is still gated behind its own profile, so `docker compose up` only
+# starts the core services unless setup.sh or the operator enables a profile.
+include:
+  - docker-compose.npm.yml
+  - docker-compose.coturn.yml
+  - docker-compose.bridges.yml
+
 x-logging: &default-logging
   driver: json-file
   options:
     max-size: "10m"
     max-file: "3"
 
-# Shared settings for the optional mautrix bridge containers. Each bridge is
-# enabled through its own "bridge-<name>" profile by setup.sh.
-x-bridge-defaults: &bridge-defaults
-  restart: unless-stopped
-  depends_on:
-    synapse:
-      condition: service_healthy
-  environment:
-    TZ: ${DEFAULT_TIMEZONE}
-  logging: *default-logging
-  networks:
-    - matrix
-
 services:
-  npm:
-    image: jc21/nginx-proxy-manager:${NPM_VERSION}
-    restart: unless-stopped
-    ports:
-      - "80:80"
-      - "443:443"
-      # Optional Nginx Proxy Manager admin UI (http://SERVER_IP:81).
-      # Enable only temporarily and only from a trusted network.
-      # - "81:81"
-    environment:
-      TZ: ${DEFAULT_TIMEZONE}
-      DB_MYSQL_HOST: ${NPM_DB_HOST}
-      DB_MYSQL_PORT: ${NPM_DB_PORT:-3306}
-      DB_MYSQL_USER: ${NPM_DB_USER:-npm}
-      DB_MYSQL_PASSWORD: ${NPM_DB_PASSWORD}
-      DB_MYSQL_NAME: ${NPM_DB_NAME:-npm}
-      DISABLE_IPV6: "true"
-    volumes:
-      - ./npm/data:/data
-      - ./npm/letsencrypt:/etc/letsencrypt
-    # NPM requires an external MySQL/MariaDB database. No database container
-    # is bundled; set NPM_DB_HOST and the credentials in .env.
-    healthcheck:
-      test: ["CMD-SHELL", "curl -fsS http://127.0.0.1:81 >/dev/null || exit 1"]
-      interval: 10s
-      timeout: 5s
-      retries: 10
-    logging: *default-logging
-    networks:
-      - matrix
-    profiles: ["npm"]
-
   postgres:
     image: postgres:${POSTGRES_VERSION}
     restart: unless-stopped
@@ -141,69 +106,6 @@ services:
     logging: *default-logging
     networks:
       - matrix
-
-  # Optional STUN/TURN relay. setup.sh enables this profile only when
-  # COTURN_ENABLED=true in .env.
-  coturn:
-    image: coturn/coturn:${COTURN_VERSION}
-    profiles: ["coturn"]
-    restart: unless-stopped
-    environment:
-      TZ: ${DEFAULT_TIMEZONE}
-    ports:
-      - "3478:3478/tcp"
-      - "3478:3478/udp"
-      - "49160-49200:49160-49200/udp"
-    volumes:
-      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
-    command: ["-c", "/etc/coturn/turnserver.conf"]
-    healthcheck:
-      # The official image has no nc/netcat, so use bash's /dev/tcp support.
-      test: ["CMD-SHELL", "bash -c 'exec 3<>/dev/tcp/127.0.0.1/3478'"]
-      interval: 15s
-      timeout: 5s
-      retries: 10
-    logging: *default-logging
-    networks:
-      - matrix
-
-  # Optional Matrix bridges. setup.sh enables the matching profile only when
-  # BRIDGE_<NAME>_ENABLED=true in .env. Each bridge keeps its SQLite database
-  # and generated config in bridges/<name>/.
-  bridge-telegram:
-    <<: *bridge-defaults
-    image: dock.mau.dev/mautrix/telegram:${BRIDGE_TELEGRAM_VERSION:-latest}
-    profiles: ["bridge-telegram"]
-    volumes:
-      - ./bridges/telegram:/data
-
-  bridge-whatsapp:
-    <<: *bridge-defaults
-    image: dock.mau.dev/mautrix/whatsapp:${BRIDGE_WHATSAPP_VERSION:-latest}
-    profiles: ["bridge-whatsapp"]
-    volumes:
-      - ./bridges/whatsapp:/data
-
-  bridge-signal:
-    <<: *bridge-defaults
-    image: dock.mau.dev/mautrix/signal:${BRIDGE_SIGNAL_VERSION:-latest}
-    profiles: ["bridge-signal"]
-    volumes:
-      - ./bridges/signal:/data
-
-  bridge-slack:
-    <<: *bridge-defaults
-    image: dock.mau.dev/mautrix/slack:${BRIDGE_SLACK_VERSION:-latest}
-    profiles: ["bridge-slack"]
-    volumes:
-      - ./bridges/slack:/data
-
-  bridge-irc:
-    <<: *bridge-defaults
-    image: dock.mau.dev/mautrix/irc:${BRIDGE_IRC_VERSION:-latest}
-    profiles: ["bridge-irc"]
-    volumes:
-      - ./bridges/irc:/data
 
   well-known:
     image: nginx:${NGINX_VERSION}
