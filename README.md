@@ -4,6 +4,8 @@ A self-hosted Matrix stack built with Docker Compose: Synapse, PostgreSQL, Eleme
 
 The repository also includes a guided first-run installer. It asks for the base domain, public server IP, timezone, whether to enable Coturn, whether to enable NPM, and which optional bridges to enable, generates strong random passwords (and a TURN secret when Coturn is enabled) locally, renders the service configuration, validates it, and starts Docker Compose.
 
+Detailed deployment guides for DNS, reverse proxies, bridges, migration, backups, and troubleshooting live in the [wiki](https://github.com/Fricofresh/matrix-server-setup/wiki).
+
 ## Guided installation
 
 ```bash
@@ -26,6 +28,8 @@ The installer will:
 
 Coturn is disabled unless `COTURN_ENABLED=true` in `.env`, NPM is disabled unless `NPM_ENABLED=true`, and each bridge is disabled unless its `BRIDGE_<NAME>_ENABLED` variable is `true`. Coturn and NPM changes are applied with `./setup.sh up`; use `./setup.sh down` first when disabling either one. Bridges can be enabled or disabled at any time without stopping the stack with `./setup.sh bridge-enable <name>` and `./setup.sh bridge-disable <name>`.
 
+`DEFAULT_TIMEZONE` must be an IANA time zone name such as `Europe/Berlin` or `America/New_York`. The installer detects the host's time zone and uses it as the prompt default, but it always asks before writing the value. Avoid POSIX offset strings such as `GMT+2`: glibc and Docker interpret them with the opposite sign (`GMT+2` means UTC-2).
+
 To only create the environment file:
 
 ```bash
@@ -41,7 +45,7 @@ To rerun individual steps:
 ./setup.sh up
 ```
 
-The script does not create automated backups. Protect `.env` and the bind-mounted data directories yourself (see [Backups](#backups)).
+The script does not create automated backups. Protect `.env` and the bind-mounted data directories yourself (see [Backups](https://github.com/Fricofresh/matrix-server-setup/wiki/Backups)).
 
 ## Overview
 
@@ -87,7 +91,7 @@ The homeserver is `matrix.DOMAIN`, while the Matrix `server_name` is `DOMAIN`. F
 - If NPM is enabled: an external MySQL/MariaDB database (NPM has no SQLite mode)
 - If Telegram is enabled: an API ID and API hash from <https://my.telegram.org/apps>
 - For bridges: outbound HTTPS access from the containers to the remote networks. No additional inbound ports are needed.
-- A valid domain with the [DNS records](#dns-records) configured
+- A valid domain with the [DNS records](https://github.com/Fricofresh/matrix-server-setup/wiki/DNS-Records) configured
 - Standard Linux utilities (`awk`, `base64`, `dd`, `od`) and optionally `openssl` for secret generation
 - Optional: `jq` or `python3` for extra JSON/YAML validation
 - Root access (the scripts use `sudo`; the deploying user does not need to be in the `docker` group)
@@ -117,51 +121,9 @@ docker compose --profile bridge-telegram up -d
 
 ## DNS records
 
-Create the DNS records before running the installer. Replace `DOMAIN` with your base domain (for example `example.com`) and `SERVER_IP` with the public IPv4 address of the server. All hostnames point at the same server; the reverse proxy routes each one to the correct container based on the `Host` header.
+Create the DNS records before running the installer. `DOMAIN`, `matrix.DOMAIN`, `web.DOMAIN`, and `admin.DOMAIN` must all resolve to the server, because NPM issues TLS certificates over HTTP-01. Add IPv6 records and the optional `_matrix-fed._tcp` SRV record only when you need them.
 
-| Type | Name | Value | Required | Purpose |
-| --- | --- | --- | --- | --- |
-| `A` | `DOMAIN` | `SERVER_IP` | Yes | Federation discovery files at `/.well-known/matrix/*` |
-| `A` | `matrix.DOMAIN` | `SERVER_IP` | Yes | Synapse client/federation API (port 443); also TURN (port 3478) when Coturn is enabled |
-| `A` | `web.DOMAIN` | `SERVER_IP` | Yes | Element Web |
-| `A` | `admin.DOMAIN` | `SERVER_IP` | Yes | Ketesa admin UI |
-| `AAAA` | same names as above | Public IPv6 address | Only if the server has IPv6 | IPv6 clients, if NPM and Docker are configured for IPv6 |
-| `SRV` | `_matrix-fed._tcp.DOMAIN` | `10 0 443 matrix.DOMAIN.` | Optional | Federation discovery without `/.well-known` |
-
-Example zone file (TTL `3600`):
-
-```bind
-; Replace SERVER_IP with the public IPv4 address of your server.
-$ORIGIN example.com.
-@                     IN A     SERVER_IP
-matrix                IN A     SERVER_IP
-web                   IN A     SERVER_IP
-admin                 IN A     SERVER_IP
-
-; Optional: federation discovery without the well-known file.
-_matrix-fed._tcp      IN SRV   10 0 443 matrix.example.com.
-; Older homeservers may still query the legacy record name.
-_matrix._tcp          IN SRV   10 0 443 matrix.example.com.
-```
-
-Notes:
-
-- **No separate `turn.DOMAIN` record is needed.** When Coturn is enabled, it uses `matrix.DOMAIN` with `realm=matrix.DOMAIN` and advertises `turn:matrix.DOMAIN:3478` in the generated Synapse config.
-- **TLS certificates depend on DNS.** If you use Nginx Proxy Manager, it issues certificates over HTTP-01, so all four names must resolve to the server and ports 80/443 must be reachable before you request a certificate. With an external reverse proxy, obtain the certificates there instead.
-- **Keep the records public.** The well-known files and Synapse must be reachable from the internet for federation. If you use Cloudflare, use "DNS only" (grey cloud) for `DOMAIN` and `matrix.DOMAIN`; the proxy mode can interfere with federation, WebSockets, and TURN.
-- **The SRV record only covers federation.** Element and other clients still look up `https://DOMAIN/.well-known/matrix/client`, so keep the `DOMAIN` proxy host and well-known service running even when you use SRV delegation.
-- **A wildcard record (`*.DOMAIN`) is optional.** It can replace the three subdomain `A` records, but certificates still have to be requested for each hostname (or a wildcard certificate issued via DNS-01).
-- **Reverse DNS (PTR) is not required** for this stack.
-
-Verify the records before deployment:
-
-```bash
-dig +short DOMAIN
-dig +short matrix.DOMAIN
-dig +short web.DOMAIN
-dig +short admin.DOMAIN
-dig +short _matrix-fed._tcp.DOMAIN SRV   # only if you created the SRV record
-```
+See [DNS Records](https://github.com/Fricofresh/matrix-server-setup/wiki/DNS-Records) for the record table, an example zone file, Cloudflare notes, and verification commands.
 
 ## Quick start
 
@@ -213,78 +175,6 @@ Bridge names are `telegram`, `whatsapp`, `signal`, `slack`, and `irc`.
 
 ## Environment variables
 
-The main variables are defined in `.env`:
-
-```dotenv
-DOMAIN=example.com
-# Only required when COTURN_ENABLED=true (expanded into external-ip= in
-# turnserver.conf); otherwise an optional hint for the DNS A records.
-SERVER_IP=your-server-ip
-DEFAULT_TIMEZONE=UTC
-COTURN_ENABLED=false
-
-# NPM is optional and disabled by default. It requires an external
-# MySQL/MariaDB database; no database container is bundled.
-NPM_ENABLED=false
-NPM_DB_HOST=
-NPM_DB_PORT=3306
-NPM_DB_USER=npm
-NPM_DB_NAME=npm
-
-# Optional bridges. Enable or disable them with ./setup.sh bridge-enable/disable.
-BRIDGE_TELEGRAM_ENABLED=false
-BRIDGE_WHATSAPP_ENABLED=false
-BRIDGE_SIGNAL_ENABLED=false
-BRIDGE_SLACK_ENABLED=false
-BRIDGE_IRC_ENABLED=false
-# Required when BRIDGE_TELEGRAM_ENABLED=true.
-BRIDGE_TELEGRAM_API_ID=
-BRIDGE_TELEGRAM_API_HASH=
-# Optional space-separated Matrix user IDs that get admin permission on every
-# enabled bridge (for example '@alice:example.com @bob:example.com').
-BRIDGE_ADMIN_USERS=
-# Shared automatic double-puppeting appservice, generated when any bridge is
-# enabled. The per-bridge appservice tokens are generated for enabled bridges.
-BRIDGE_DOUBLEPUPPET_AS_TOKEN=change-me
-BRIDGE_DOUBLEPUPPET_HS_TOKEN=change-me
-BRIDGE_TELEGRAM_AS_TOKEN=change-me
-BRIDGE_TELEGRAM_HS_TOKEN=change-me
-BRIDGE_WHATSAPP_AS_TOKEN=change-me
-BRIDGE_WHATSAPP_HS_TOKEN=change-me
-BRIDGE_SIGNAL_AS_TOKEN=change-me
-BRIDGE_SIGNAL_HS_TOKEN=change-me
-BRIDGE_SLACK_AS_TOKEN=change-me
-BRIDGE_SLACK_HS_TOKEN=change-me
-BRIDGE_IRC_AS_TOKEN=change-me
-BRIDGE_IRC_HS_TOKEN=change-me
-
-# Localhost ports used when NPM is disabled.
-ELEMENT_PORT=8081
-KETESA_PORT=8082
-WELLKNOWN_PORT=8083
-
-POSTGRES_PASSWORD=change-me
-NPM_DB_PASSWORD=change-me
-# Only used when COTURN_ENABLED=true.
-TURN_SHARED_SECRET=change-me
-SYNAPSE_MACAROON_SECRET=change-me
-SYNAPSE_FORM_SECRET=change-me
-SYNAPSE_REGISTRATION_SECRET=change-me
-
-SYNAPSE_VERSION=latest
-POSTGRES_VERSION=latest
-ELEMENT_VERSION=latest
-NPM_VERSION=latest
-COTURN_VERSION=latest
-KETESA_VERSION=latest
-NGINX_VERSION=alpine
-BRIDGE_TELEGRAM_VERSION=latest
-BRIDGE_WHATSAPP_VERSION=latest
-BRIDGE_SIGNAL_VERSION=latest
-BRIDGE_SLACK_VERSION=latest
-BRIDGE_IRC_VERSION=latest
-```
-
 `./setup.sh init` copies `.env.example` to `.env` and then replaces the deployment-specific values, so `.env.example` is the single source of truth for the variable list, comments, and defaults. `change-me` secret values are replaced with random secrets by `init` or `bootstrap`. `.env` is written with mode `600`. `TURN_SHARED_SECRET` is only required and only rendered into the configuration when `COTURN_ENABLED=true`; the guided setup asks before enabling Coturn and defaults to No.
 
 Each bridge has a `BRIDGE_<NAME>_ENABLED` flag. When it is `true`, `bootstrap` generates the two appservice tokens (`BRIDGE_<NAME>_AS_TOKEN` and `BRIDGE_<NAME>_HS_TOKEN`) if they are missing or still set to `change-me`, renders `config/generated/bridges/<name>/config.yaml` and `registration.yaml`, and adds the registration to Synapse. Telegram additionally requires `BRIDGE_TELEGRAM_API_ID` (numeric) and `BRIDGE_TELEGRAM_API_HASH`; the guided setup asks for them when Telegram is enabled. The other bridges only need their enabled flag.
@@ -297,85 +187,79 @@ When `NPM_ENABLED=false`, `setup.sh` generates `docker-compose.override.yml` fro
 
 `DEFAULT_TIMEZONE` must be an IANA time zone name such as `Europe/Berlin` or `America/New_York`. The guided installer detects the host's time zone and uses it as the prompt default, but it always asks before writing the value. Avoid POSIX offset strings such as `GMT+2`: glibc and Docker interpret them with the opposite sign (`GMT+2` means UTC-2).
 
-> **Tip:** pin the image versions after the first successful deployment. `latest` is convenient for setup but a major PostgreSQL or MariaDB upgrade can make the data directory incompatible.
+## Custom configuration
+
+Deployment values (domain, feature flags, secrets, image versions) live in `.env`. `.env.example` is the source of truth for the variable list, comments, and defaults; `./setup.sh init` copies it to `.env` and fills in the deployment-specific values, and `bootstrap` fills in any missing secrets. Pin the image versions in `.env` after the first successful deployment: `latest` is convenient for setup, but a major PostgreSQL upgrade can make an existing data directory incompatible.
+
+### How configuration files are generated
+
+Every service config is rendered from a template in `config/templates/`, written to `config/generated/`, and copied to the runtime path that is bind-mounted into the container. `./setup.sh bootstrap` re-renders all managed files and overwrites the generated and runtime copies, so change the template and not the generated or runtime copy.
+
+| Template | Generated file | Runtime path (mounted into the container) |
+| --- | --- | --- |
+| `config/templates/homeserver.yaml.template` | `config/generated/homeserver.yaml` | `synapse-data/homeserver.yaml` |
+| `config/templates/log.config.template` | `config/generated/log.config` | `synapse-data/log.config` |
+| `config/templates/element-config.json.template` | `config/generated/element-config.json` | `element/element-config.json` |
+| `config/templates/ketesa-config.json.template` | `config/generated/ketesa-config.json` | `ketesa/ketesa-config.json` |
+| `config/templates/well-known-server.json.template` | `config/generated/well-known/matrix/server` | `nginx/well-known/matrix/server` |
+| `config/templates/well-known-client.json.template` | `config/generated/well-known/matrix/client` | `nginx/well-known/matrix/client` |
+| `config/templates/turnserver.conf.template` (Coturn only) | `config/generated/turnserver.conf` | `coturn/turnserver.conf` |
+| `config/templates/bridge-config.yaml.template` | `config/generated/bridges/<name>/config.yaml` | `bridges/<name>/config.yaml` |
+| `config/templates/bridge-registration.yaml.template` | `config/generated/bridges/<name>/registration.yaml` | `bridges/<name>/registration.yaml` and `synapse-data/bridges/<name>-registration.yaml` |
+
+Not everything is generated. `config/nginx/well-known.conf` is mounted directly and can be edited in place, and `config/compose/external-proxy.override.yml` is copied to `docker-compose.override.yml` whenever NPM is disabled.
+
+### Making custom changes
+
+1. Edit the template in `config/templates/` (or `config/nginx/well-known.conf` for the well-known server block).
+2. Run `sudo ./setup.sh bootstrap` to re-render and reinstall the configuration.
+3. Run `./setup.sh validate` to check the result, then restart the affected service, for example `sudo docker compose restart synapse`. `./setup.sh up` does all of it and restarts the stack.
+
+Keep the managed markers in `config/templates/homeserver.yaml.template`: `# BEGIN COTURN` / `# END COTURN` is removed when Coturn is disabled, and `# BEGIN BRIDGES` / `# END BRIDGES` is rewritten whenever bridges are enabled or disabled. Add custom settings outside those blocks.
+
+The templates rendered by bootstrap may only use these placeholders: `${DOMAIN}`, `${POSTGRES_PASSWORD}`, `${TURN_SHARED_SECRET}`, `${SYNAPSE_MACAROON_SECRET}`, `${SYNAPSE_FORM_SECRET}`, and `${SYNAPSE_REGISTRATION_SECRET}`, plus `${SERVER_IP}` when Coturn is enabled. Bootstrap aborts on any other placeholder. To use a new variable, add it to `.env.example` and `.env`, then add it to `RENDER_KEYS` in `scripts/bootstrap.sh`; bootstrap then also requires it to be set. Bridge templates are rendered separately by `scripts/bridges/common.sh` and use the `BRIDGE_*` placeholders.
+
+Some runtime state is never overwritten and should not be edited as configuration:
+
+- `synapse-data/signing.key` — the server identity, generated once
+- `synapse-data/media_store/` — uploaded media
+- `bridges/<name>/mautrix-<name>.db` — bridge database and login session
+
+Bridge configs are rendered for all enabled bridges from one shared template, so a custom change applies to every bridge; there is no per-bridge template override. Registration files contain the appservice tokens that Synapse also loads, so leave them generated unless you also update Synapse. To run a hand-written bridge config instead, disable the bridge with `./setup.sh bridge-disable <name>` so bootstrap stops rendering it; the data directory in `bridges/<name>/` is kept.
 
 ## Nginx Proxy Manager configuration
 
-This section applies when `NPM_ENABLED=true`. If you use your own reverse proxy, skip to [Using an external reverse proxy](#using-an-external-reverse-proxy).
+This section applies when `NPM_ENABLED=true`. Create one proxy host per hostname (`DOMAIN` → `well-known:80`, `matrix.DOMAIN` → `synapse:8008`, `web.DOMAIN` → `element:80`, `admin.DOMAIN` → `ketesa:8080`), enable **Websockets Support** for Synapse, and add `client_max_body_size 0;` to its Advanced settings.
 
-Create these proxy hosts in the NPM UI. TLS is managed by NPM (request a certificate for each host).
-
-| Source host | Forward to | Notes |
-| --- | --- | --- |
-| `DOMAIN` | `well-known:80` | Serves `/.well-known/matrix/server` and `/.well-known/matrix/client` |
-| `matrix.DOMAIN` | `synapse:8008` | Enable **Websockets Support**; set `client_max_body_size 0;` in Advanced |
-| `web.DOMAIN` | `element:80` | Element Web |
-| `admin.DOMAIN` | `ketesa:8080` | Ketesa admin UI |
-
-For Synapse, add this to the proxy host's **Advanced** tab so large media uploads work:
-
-```nginx
-client_max_body_size 0;
-```
-
-### NPM admin UI (optional)
-
-The NPM admin UI port (`81`) is commented out in `compose-files/docker-compose.npm.yml` by default. To use it:
-
-1. Uncomment `- "81:81"` in the `npm` service.
-2. Run `./setup.sh up`.
-3. Open `http://SERVER_IP:81`.
-4. Change the default `admin@example.com` / `changeme` credentials immediately.
-5. Prefer keeping the port disabled again (and use a firewall/SSH tunnel) when you are done.
+See [Nginx Proxy Manager](https://github.com/Fricofresh/matrix-server-setup/wiki/Nginx-Proxy-Manager) for the proxy host table, the upload setting, and how to enable the admin UI safely.
 
 ## Using an external reverse proxy
 
-Set `NPM_ENABLED=false` (the default) when another reverse proxy already owns ports 80 and 443 on the server. The stack then runs Synapse, PostgreSQL, Element, Ketesa, and the well-known service without starting NPM.
+Set `NPM_ENABLED=false` (the default) when another reverse proxy already owns ports 80 and 443 on the server. `setup.sh` then generates `docker-compose.override.yml`, which publishes Element, Ketesa, and the well-known service on `127.0.0.1`; Synapse stays on `127.0.0.1:8008`.
 
-Route these hostnames to the Matrix services:
-
-| Source host | Upstream (host port) | Notes |
-| --- | --- | --- |
-| `DOMAIN` | `127.0.0.1:8083` | Serves `/.well-known/matrix/server` and `/.well-known/matrix/client` |
-| `matrix.DOMAIN` | `127.0.0.1:8008` | Enable WebSockets; set `client_max_body_size 0;` for media uploads |
-| `web.DOMAIN` | `127.0.0.1:8081` | Element Web |
-| `admin.DOMAIN` | `127.0.0.1:8082` | Ketesa admin UI |
-
-When `NPM_ENABLED` is not `true`, `setup.sh` generates `docker-compose.override.yml` from `config/compose/external-proxy.override.yml`. Docker Compose automatically loads that file, so after running `./setup.sh` once you can start the stack with just `docker compose up -d`. The override publishes Element, Ketesa, and the well-known service on localhost. Synapse is always published on `127.0.0.1:8008`.
-
-The localhost ports are configurable in `.env` if they conflict with something else:
-
-| Variable | Default | Service |
-| --- | --- | --- |
-| `WELLKNOWN_PORT` | `8083` | `well-known` |
-| `ELEMENT_PORT` | `8081` | Element Web |
-| `KETESA_PORT` | `8082` | Ketesa admin UI |
-
-If the reverse proxy itself runs in a container on the same Docker host, you can attach it to the Compose network instead (named `matrix_matrix` by default) and forward to `well-known:80`, `synapse:8008`, `element:80`, and `ketesa:8080`.
-
-Keep the published ports bound to `127.0.0.1` so they are not reachable from the internet. The well-known service sends `Content-Type: application/json` and `Access-Control-Allow-Origin: *`; make sure your proxy preserves those response headers.
-
-Because Docker Compose auto-loads `docker-compose.override.yml`, plain `docker compose up` works from the project root without extra `-f` flags. If you enable NPM later, run `./setup.sh bootstrap` (or `./setup.sh up`) so the override is removed. When NPM is enabled, use `./setup.sh up` because NPM runs behind a Compose profile.
+See [External Reverse Proxy](https://github.com/Fricofresh/matrix-server-setup/wiki/External-Reverse-Proxy) for the host → port table, the configurable `ELEMENT_PORT`/`KETESA_PORT`/`WELLKNOWN_PORT` values, container-to-container routing, and header requirements.
 
 ## Services
+
+Each generated config is rendered from a template in `config/templates/` and copied to the path below on every bootstrap. See [Custom configuration](#custom-configuration) before editing a runtime file.
 
 ### Synapse
 
 - Public homeserver URL: `https://matrix.DOMAIN`
 - Internal address: `http://synapse:8008`
-- Config: `synapse-data/homeserver.yaml` (rendered from `config/generated/homeserver.yaml`, owned by UID 991, mode `600`)
+- Config: `synapse-data/homeserver.yaml` (rendered from `config/templates/homeserver.yaml.template`, owned by UID 991, mode `600`)
 - Signing key: `synapse-data/signing.key` (owned by UID 991, mode `600`; preserved across runs)
 - Registration is disabled. Create users with `./setup.sh adduser`.
 
 ### Element Web
 
 - Client URL: `https://web.DOMAIN`
-- Config: `element/element-config.json` (rendered from `config/generated/element-config.json`)
+- Config: `element/element-config.json` (rendered from `config/templates/element-config.json.template`)
 
 ### Ketesa
 
 - Admin URL: `https://admin.DOMAIN`
-- Config: `ketesa/ketesa-config.json` (rendered from `config/generated/ketesa-config.json`; restricts the UI to `https://matrix.DOMAIN`)
+- Config: `ketesa/ketesa-config.json` (rendered from `config/templates/ketesa-config.json.template`; restricts the UI to `https://matrix.DOMAIN`)
 
 ### Coturn (optional)
 
@@ -391,7 +275,7 @@ Coturn is disabled by default. Enable it with `COTURN_ENABLED=true` in `.env` an
 - Disabled by default; enable with `NPM_ENABLED=true` and a reachable `NPM_DB_HOST`
 - Uses an external MySQL/MariaDB database; the stack does not run a database container for NPM
 - HTTP/HTTPS: `80` and `443`
-- Admin UI: disabled by default (see above)
+- Admin UI: disabled by default (see [Nginx Proxy Manager](https://github.com/Fricofresh/matrix-server-setup/wiki/Nginx-Proxy-Manager))
 - Domains and SSL are configured through NPM
 
 ### Matrix bridges (optional)
@@ -416,48 +300,9 @@ Manage them with:
 ./setup.sh bridge-enable whatsapp
 ```
 
-`bridge-enable` generates missing appservice tokens, regenerates the bridge config and registration, starts the container, and restarts Synapse when the stack is already running. `bridge-disable` removes the bridge from Synapse's `app_service_config_files`, restarts Synapse, and removes the container. The contents of `bridges/<name>/` (including the SQLite database and login session) are preserved, so re-enabling a bridge does not require logging in again. If the stack is stopped, run `./setup.sh up` afterwards; the enabled profiles are added automatically.
+`bridge-enable` generates missing appservice tokens, regenerates the bridge config and registration, starts the container, and restarts Synapse when the stack is already running. `bridge-disable` removes the bridge from Synapse's `app_service_config_files` and removes the container, but keeps `bridges/<name>/` (including the SQLite database and login session), so re-enabling a bridge does not require logging in again. If the stack is stopped, run `./setup.sh up` afterwards; the enabled profiles are added automatically.
 
-Generated and runtime files:
-
-- `config/generated/bridges/<name>/config.yaml` and `registration.yaml` — source configuration
-- `config/generated/bridges/doublepuppet-registration.yaml` — shared automatic double-puppeting appservice
-- `bridges/<name>/config.yaml` and `registration.yaml` — bind-mounted into the bridge at `/data`
-- `bridges/<name>/mautrix-<name>.db` — per-bridge SQLite database (created on first start)
-- `synapse-data/bridges/<name>-registration.yaml` — appservice registration read by Synapse
-- `synapse-data/bridges/doublepuppet-registration.yaml` — shared double-puppeting registration read by Synapse
-
-The bridge config uses SQLite (`sqlite3-fk-wal`) so no extra PostgreSQL database is needed. Bridge containers have no published ports: they connect outbound to the remote network and Synapse reaches them by container name on the internal `matrix` network.
-
-Automatic double puppeting is enabled through a shared, non-exclusive `doublepuppet` appservice. It lets messages sent from Matrix use the user's real Matrix account instead of a ghost, and is safe to share across all bridges on this homeserver. If you ever rotate `BRIDGE_DOUBLEPUPPET_AS_TOKEN`, run `./setup.sh bootstrap` and restart Synapse.
-
-#### Bridge admins
-
-The generated bridge config gives every local user the mautrix `user` permission and remote users only `relay`. To give one or more local users the `admin` permission on every enabled bridge, list their full Matrix user IDs in `BRIDGE_ADMIN_USERS`:
-
-```dotenv
-BRIDGE_ADMIN_USERS='@alice:example.com @bob:example.com'
-```
-
-Then run `./setup.sh bootstrap` and restart the enabled bridge containers, or run `./setup.sh bridge-enable <name>` for each bridge. `./setup.sh adduser` adds the new user automatically when you answer yes to the bridge-admin prompt. To promote a user that already exists, run:
-
-```bash
-./setup.sh add-bridge-admin @alice:example.com
-```
-
-The command accepts a localpart (`alice`) or a full user ID, verifies that the user exists in Synapse, then updates `BRIDGE_ADMIN_USERS`, regenerates the bridge configs, and restarts any running bridges. The bridge `admin` permission lets the user run bridge management commands; it is separate from the Synapse admin flag. `./setup.sh bridges` prints a warning when bridges are enabled but no bridge admins are configured.
-
-#### Logging in
-
-Open a private chat with the bridge bot in Element (or any Matrix client) and follow its instructions:
-
-- **Telegram**: send `login qr` and scan the QR code under Telegram → Settings → Devices, or send `login phone +<number>`.
-- **WhatsApp**: send `login qr` (or `login phone` for a pairing code), then link the device in WhatsApp → Linked devices.
-- **Signal**: send `login`, then scan the QR code from Signal → Settings → Linked devices.
-- **Slack**: send `login token <xoxc-token> <xoxd-cookie>`, or `login app` for a Slack app/bot login.
-- **IRC**: send `login`, then enter `libera` or `oftc`, your nick, and optional `username:password` for SASL.
-
-Telegram requires the API ID and API hash from <https://my.telegram.org/apps>. Telegram sometimes flags new accounts that use third-party clients; preferring an established account reduces that risk. WhatsApp and Signal require a phone that can link a new device. See the [mautrix documentation](https://docs.mau.fi/bridges/) for bridge-specific limitations.
+See [Matrix Bridges](https://github.com/Fricofresh/matrix-server-setup/wiki/Matrix-Bridges) for the generated file layout, automatic double puppeting, bridge admin management, and the login steps for each bridge.
 
 ## Create an initial admin user
 
@@ -484,7 +329,7 @@ curl https://DOMAIN/.well-known/matrix/server
 curl https://DOMAIN/.well-known/matrix/client
 ```
 
-Federation discovery can also use the SRV record described in [DNS records](#dns-records) instead of the `/.well-known/matrix/server` file:
+Federation discovery can also use the SRV record described in [DNS Records](https://github.com/Fricofresh/matrix-server-setup/wiki/DNS-Records) instead of the `/.well-known/matrix/server` file:
 
 ```text
 _matrix-fed._tcp.DOMAIN. 3600 IN SRV 10 0 443 matrix.DOMAIN.
@@ -495,136 +340,25 @@ The well-known files must stay available regardless, because clients use `https:
 
 ## Firewall
 
-Allow at least:
+Allow `80/tcp` and `443/tcp`. If Coturn is enabled, also allow `3478/tcp`, `3478/udp`, and `49160-49200/udp`. The NPM admin port `81` should never be exposed to the internet, and bridges need only outbound HTTPS access.
 
-```text
-80/tcp
-443/tcp
-```
-
-If Coturn is enabled, also allow:
-
-```text
-3478/tcp
-3478/udp
-49160-49200/udp
-```
-
-The NPM admin port `81` should not be open to the internet. Bridges do not require any inbound firewall rules; they only need outbound HTTPS access.
+See [Firewall](https://github.com/Fricofresh/matrix-server-setup/wiki/Firewall) for the complete rule list.
 
 ## Backups
 
-Back up the database, `.env`, and the bind-mounted data directories:
+Back up the PostgreSQL database, `.env`, and the bind-mounted data directories. The Synapse signing key is the server identity and must be kept.
 
-```bash
-docker compose exec -T postgres pg_dump -U synapse synapse > synapse.sql
-```
-
-Important paths:
-
-- `postgres-data/` — PostgreSQL data directory
-- `synapse-data/` — Synapse config, signing key, media store, and bridge registrations
-- `bridges/` — bridge configs, login sessions, and SQLite databases (only when bridges are enabled)
-- `npm/data/` and `npm/letsencrypt/` — only when NPM is enabled
-- `.env` and `config/generated/` — secrets and rendered configuration
-
-Copy the project directory or these paths with a tool that preserves permissions and ownership (for example `rsync -a` or `tar`). The Synapse files are owned by UID 991, the bridge data is owned by UID 1337, and the signing key must be kept: replacing it changes the server identity. Back up `bridges/` together with the rest of the data so a restored bridge keeps its login session and message history.
+See [Backups](https://github.com/Fricofresh/matrix-server-setup/wiki/Backups) for the dump command, the full list of paths, file ownership, and restore notes.
 
 ## Database migration (optional, extra tool)
 
-This section documents `scripts/pg_insert_migrate.sh`, a standalone helper for moving an existing PostgreSQL-based Synapse/bridge installation onto this stack. It is not required for a fresh install, for upgrades, or for normal backups — use the [Backups](#backups) section for those. `setup.sh` never calls this script.
+`scripts/pg_insert_migrate.sh` moves an existing PostgreSQL-based Synapse/bridge installation onto this stack. It is not needed for a fresh install, upgrades, or normal backups, and `setup.sh` never calls it.
 
-The helper exports each database as schema plus `INSERT` statements, loads it into an empty database, resets sequence values afterwards, and also writes a `pg_dump -Fc` copy as a fallback.
-
-### When to use it
-
-Only when the old host stores Synapse and its bridges in PostgreSQL databases such as `matrix`, `signal`, `telegram`, and `whatsapp`, and you want to keep that data. A stock install of this stack uses a single `synapse` database and SQLite bridge databases, so none of this runs automatically.
-
-### Export on the old host
-
-Stop Synapse and all bridges first so the dumps share a consistent state:
-
-```bash
-docker compose stop synapse bridge-telegram bridge-whatsapp bridge-signal
-# If they run as system services instead:
-# systemctl stop matrix-synapse mautrix-telegram mautrix-whatsapp mautrix-signal
-
-export PGHOST=127.0.0.1 PGPORT=5432 PGUSER=postgres PGPASSWORD='...'
-./scripts/pg_insert_migrate.sh export ./pg-inserts
-```
-
-The script needs `psql` and `pg_dump` on the old host. If they are only available inside the PostgreSQL container, run the script there or mount the output directory into that container.
-
-### Import on the new host
-
-Create empty target databases first. The script refuses to import into a database that already contains tables, so do not start Synapse on the new host before the import:
-
-```bash
-docker compose up -d postgres
-
-docker compose cp scripts/pg_insert_migrate.sh postgres:/tmp/
-docker compose cp ./pg-inserts postgres:/tmp/pg-inserts
-
-docker compose exec -T postgres createdb -U synapse matrix
-docker compose exec -T postgres createdb -U synapse signal
-docker compose exec -T postgres createdb -U synapse telegram
-docker compose exec -T postgres createdb -U synapse whatsapp
-
-docker compose exec -T -e PGUSER=synapse \
-  -e DB_MAP="matrix:synapse signal:signal telegram:telegram whatsapp:whatsapp" \
-  postgres bash /tmp/pg_insert_migrate.sh import /tmp/pg-inserts
-```
-
-`DB_MAP` is optional and maps each source database to a target database. Without it, both sides must use the same name. Dump files are named after the source database, so the mapping only matters at import time.
-
-Run the import as a superuser (the default `synapse` role of the bundled image is one) because it temporarily disables foreign-key and trigger checks.
-
-### Notes and limits
-
-- Use `DB_MAP="source:target ..."` when a database is named differently on the new host. For example, this stack names the Synapse database `synapse`, so `DB_MAP="matrix:synapse"` imports `matrix` into `synapse`. Entries are independent, so bridges can keep their names: `DB_MAP="matrix:synapse signal:signal telegram:telegram whatsapp:whatsapp"`. `DBS` remains the shorthand when source and target names are identical.
-- The old schema is applied as-is. Do not let the new Synapse version create its schema first, or the restored `schema_version` rows will no longer match the tables. Synapse applies any remaining migrations on first start.
-- The generated bridge config uses SQLite. To keep the imported `signal`/`telegram`/`whatsapp` data, set each bridge's `database` block to `type: postgres` with a matching `uri`. Remember that `./setup.sh bootstrap` re-renders `bridges/<name>/config.yaml` from the template, so persist the change there.
-- The database is only part of the state. Copy `synapse-data/signing.key` (the server identity), `synapse-data/media_store/`, `.env`, and the bridge session files as well. Keep the old server running until the new one is verified.
-- `pg_dump` from the August 2025 PostgreSQL releases onwards emits `\restrict`/`\unrestrict`, which older `psql` clients reject with `invalid command \restrict`. The importer strips these meta-commands automatically, so it works with any client; set `SANITIZE_RESTRICT=0` to keep them. With the default `POSTGRES_VERSION=latest` the bundled client is new enough and does not need this, but it matters if you pin an older image such as `16.4`.
-- `POSTGRES_VERSION=latest` follows the newest PostgreSQL major. If `postgres-data/` was already initialized by an older major, the container will refuse to start. For a migration the target database is empty anyway: stop the stack, remove `postgres-data/`, and let the current image initialize it. Pin a specific version if you need to keep an existing data directory.
+See [Database Migration](https://github.com/Fricofresh/matrix-server-setup/wiki/Database-Migration) for the export and import steps, `DB_MAP` usage, and limitations.
 
 ## Troubleshooting
 
-### A bridge does not start or does not respond
-
-Check the bridge log first:
-
-```bash
-./setup.sh bridge-logs <name>
-./setup.sh bridges
-```
-
-Common causes:
-
-- **Telegram:** `BRIDGE_TELEGRAM_API_ID`/`BRIDGE_TELEGRAM_API_HASH` are missing or the API ID is not numeric. Set them in `.env` and run `./setup.sh bridge-enable telegram`.
-- **Synapse cannot reach the bridge:** confirm the bridge container is running and that its registration is listed in `synapse-data/homeserver.yaml` under `app_service_config_files`. Run `./setup.sh bootstrap` after changing bridge settings.
-- **Bridge generates a default config or says "Didn't find a registration file":** the container is not mounting `bridges/<name>/`. Files in `compose-files/` must use `../bridges/<name>:/data`, because Compose resolves relative paths against the included file's directory. Run `./setup.sh check` after changing Compose files.
-- **Login session lost after moving data:** restore the whole `bridges/<name>/` directory, not just `config.yaml`; the SQLite database stores the remote login and encryption state.
-- **Container was disabled:** `./setup.sh bridge-disable <name>` also removes the container. Re-enable it with `./setup.sh bridge-enable <name>`; the data directory is kept.
-
-### Synapse fails with "Database has incorrect collation"
-
-Synapse requires PostgreSQL to use the `C` collation, but PostgreSQL only
-applies the locale when it initialises the data directory. If `postgres-data/`
-was created before the `POSTGRES_INITDB_ARGS` setting was added to
-`docker-compose.yml`, it stays on the old locale.
-
-For a fresh installation without data, recreate the database directory:
-
-```bash
-sudo ./setup.sh down
-sudo rm -rf postgres-data
-sudo ./setup.sh up
-```
-
-This deletes all Matrix data. If the server already contains data, dump the
-database first, recreate it with `LC_COLLATE='C' LC_CTYPE='C'`, and restore the
-dump instead.
+See [Troubleshooting](https://github.com/Fricofresh/matrix-server-setup/wiki/Troubleshooting) for bridge startup problems, missing bridge registration files, lost login sessions, and the PostgreSQL collation error.
 
 ## Useful Docker commands
 
@@ -656,6 +390,8 @@ The scripts run `docker compose` as root (via `sudo`), so prefix commands with `
 ## Notes
 
 The project uses a single bash entrypoint (`./setup.sh`) instead of a Makefile. This keeps setup and maintenance simple and shell-native.
+
+Longer deployment guides are kept in [`wiki/`](wiki) and published to the [GitHub wiki](https://github.com/Fricofresh/matrix-server-setup/wiki) with `scripts/publish-wiki.sh`.
 
 ## License
 
