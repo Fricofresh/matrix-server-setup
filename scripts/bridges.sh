@@ -52,7 +52,11 @@ bridge_status() {
     state="$(bridge_container_status "$name")"
     printf '%-10s %-8s %-12s %s\n' "$name" "$enabled" "$state" "${BRIDGE_PORTS[$name]}"
   done
-  printf '\nCommands: ./setup.sh bridge-enable <name> | ./setup.sh bridge-disable <name> | ./setup.sh bridge-logs <name>\n'
+  printf '\nCommands: ./setup.sh bridge-enable <name> | ./setup.sh bridge-disable <name> | ./setup.sh bridge-logs <name> | ./setup.sh add-bridge-admin <user>\n'
+  if [[ -n "$(bridge_enabled_names)" && -z "$(bridge_admin_users)" ]]; then
+    printf '\n'
+    bridge_warn_if_no_admins
+  fi
 }
 
 bridge_enable() {
@@ -85,6 +89,10 @@ bridge_enable() {
     bridge_info "The stack is not running. Run ./setup.sh up to start it."
   fi
 
+  if [[ -n "$(bridge_enabled_names)" && -z "$(bridge_admin_users)" ]]; then
+    printf '\n'
+    bridge_warn_if_no_admins
+  fi
   printf '\n'
   bridge_login_help "$name"
 }

@@ -28,7 +28,7 @@ services:
     image: dock.mau.dev/mautrix/signal:${BRIDGE_SIGNAL_VERSION:-latest}
     profiles: ["bridge-signal"]
     volumes:
-      - ./bridges/signal:/data
+      - ../bridges/signal:/data
 
 # Declared here as well so this file can be validated or imported on its own.
 # Compose merges it with the identical definition in docker-compose.yml.

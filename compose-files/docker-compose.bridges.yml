@@ -28,35 +28,35 @@ services:
     image: dock.mau.dev/mautrix/telegram:${BRIDGE_TELEGRAM_VERSION:-latest}
     profiles: ["bridge-telegram"]
     volumes:
-      - ./bridges/telegram:/data
+      - ../bridges/telegram:/data
 
   bridge-whatsapp:
     <<: *bridge-defaults
     image: dock.mau.dev/mautrix/whatsapp:${BRIDGE_WHATSAPP_VERSION:-latest}
     profiles: ["bridge-whatsapp"]
     volumes:
-      - ./bridges/whatsapp:/data
+      - ../bridges/whatsapp:/data
 
   bridge-signal:
     <<: *bridge-defaults
     image: dock.mau.dev/mautrix/signal:${BRIDGE_SIGNAL_VERSION:-latest}
     profiles: ["bridge-signal"]
     volumes:
-      - ./bridges/signal:/data
+      - ../bridges/signal:/data
 
   bridge-slack:
     <<: *bridge-defaults
     image: dock.mau.dev/mautrix/slack:${BRIDGE_SLACK_VERSION:-latest}
     profiles: ["bridge-slack"]
     volumes:
-      - ./bridges/slack:/data
+      - ../bridges/slack:/data
 
   bridge-irc:
     <<: *bridge-defaults
     image: dock.mau.dev/mautrix/irc:${BRIDGE_IRC_VERSION:-latest}
     profiles: ["bridge-irc"]
     volumes:
-      - ./bridges/irc:/data
+      - ../bridges/irc:/data
 
 # Declared here as well so this file can be validated or imported on its own.
 # Compose merges it with the identical definition in docker-compose.yml.

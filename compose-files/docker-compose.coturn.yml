@@ -21,7 +21,7 @@ services:
       - "3478:3478/udp"
       - "49160-49200:49160-49200/udp"
     volumes:
-      - ./coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
+      - ../coturn/turnserver.conf:/etc/coturn/turnserver.conf:ro
     command: ["-c", "/etc/coturn/turnserver.conf"]
     healthcheck:
       # The official image has no nc/netcat, so use bash's /dev/tcp support.

@@ -99,13 +99,13 @@ The stack is split across several Compose files so the optional services are eas
 | File | Contents | Loaded by |
 | --- | --- | --- |
 | `docker-compose.yml` | Core stack: PostgreSQL, Synapse, Ketesa, Element, and the well-known service | Always |
-| `docker-compose.npm.yml` | Nginx Proxy Manager (`npm` profile) | `include` in `docker-compose.yml` |
-| `docker-compose.coturn.yml` | STUN/TURN relay (`coturn` profile) | `include` in `docker-compose.yml` |
-| `docker-compose.bridges.yml` | mautrix bridges (`bridge-<name>` profiles) | `include` in `docker-compose.yml` |
+| `compose-files/docker-compose.npm.yml` | Nginx Proxy Manager (`npm` profile) | `include` in `docker-compose.yml` |
+| `compose-files/docker-compose.coturn.yml` | STUN/TURN relay (`coturn` profile) | `include` in `docker-compose.yml` |
+| `compose-files/docker-compose.<bridge>.yml` | One mautrix bridge per file (`bridge-<name>` profiles) | `include` in `docker-compose.yml` |
 | `docker-compose.override.yml` | Generated external-proxy port mappings (created when NPM is disabled) | Docker Compose auto-loads override files |
 | `config/compose/external-proxy.override.yml` | Source template for the generated override | `setup.sh` |
 
-`docker-compose.yml` imports the optional files with Compose's `include` directive, so plain `docker compose ...` commands still see the full model. Optional services use profiles and only start when their profile is active:
+`docker-compose.yml` imports the optional files with Compose's `include` directive, so plain `docker compose ...` commands still see the full model. Compose resolves relative paths inside an included file against that file's directory, so bind mounts in `compose-files/` use `../` to reach the project root. Optional services use profiles and only start when their profile is active:
 
 ```bash
 docker compose --profile npm up -d
@@ -200,6 +200,7 @@ Or run the steps individually:
 ./setup.sh shell-synapse   # shell in the Synapse container
 ./setup.sh shell-npm       # shell in the Nginx Proxy Manager container (NPM must be enabled)
 ./setup.sh adduser         # create a Matrix user (asks about Synapse and bridge admin)
+./setup.sh add-bridge-admin USER  # grant an existing user bridge admin permission
 ./setup.sh bridges         # show bridge status and management commands
 ./setup.sh bridge-enable NAME   # enable, configure, and start a bridge
 ./setup.sh bridge-disable NAME  # disable a bridge and remove its container (data is kept)
@@ -319,7 +320,7 @@ client_max_body_size 0;
 
 ### NPM admin UI (optional)
 
-The NPM admin UI port (`81`) is commented out in `docker-compose.npm.yml` by default. To use it:
+The NPM admin UI port (`81`) is commented out in `compose-files/docker-compose.npm.yml` by default. To use it:
 
 1. Uncomment `- "81:81"` in the `npm` service.
 2. Run `./setup.sh up`.
@@ -438,7 +439,13 @@ The generated bridge config gives every local user the mautrix `user` permission
 BRIDGE_ADMIN_USERS='@alice:example.com @bob:example.com'
 ```
 
-Then run `./setup.sh bootstrap` and restart the enabled bridge containers, or run `./setup.sh bridge-enable <name>` for each bridge. `./setup.sh adduser` adds the new user automatically when you answer yes to the bridge-admin prompt. The bridge `admin` permission lets the user run bridge management commands; it is separate from the Synapse admin flag.
+Then run `./setup.sh bootstrap` and restart the enabled bridge containers, or run `./setup.sh bridge-enable <name>` for each bridge. `./setup.sh adduser` adds the new user automatically when you answer yes to the bridge-admin prompt. To promote a user that already exists, run:
+
+```bash
+./setup.sh add-bridge-admin @alice:example.com
+```
+
+The command accepts a localpart (`alice`) or a full user ID, verifies that the user exists in Synapse, then updates `BRIDGE_ADMIN_USERS`, regenerates the bridge configs, and restarts any running bridges. The bridge `admin` permission lets the user run bridge management commands; it is separate from the Synapse admin flag. `./setup.sh bridges` prints a warning when bridges are enabled but no bridge admins are configured.
 
 #### Logging in
 
@@ -461,6 +468,12 @@ After the stack is running:
 ```
 
 The command asks for a username and password, whether the user should be a Synapse admin, and, when at least one bridge is enabled, whether the user should also be a bridge admin. Bridge admin permission is stored in `BRIDGE_ADMIN_USERS` in `.env` and applied to every enabled bridge. It uses Synapse's native `register_new_matrix_user` tool and the `registration_shared_secret` from the generated config.
+
+If the user already exists, `adduser` detects it, skips registration and the Synapse-admin prompt, and only applies the requested bridge admin permission. You can also promote an existing user directly:
+
+```bash
+./setup.sh add-bridge-admin alice
+```
 
 ## Federation
 
@@ -590,6 +603,7 @@ Common causes:
 
 - **Telegram:** `BRIDGE_TELEGRAM_API_ID`/`BRIDGE_TELEGRAM_API_HASH` are missing or the API ID is not numeric. Set them in `.env` and run `./setup.sh bridge-enable telegram`.
 - **Synapse cannot reach the bridge:** confirm the bridge container is running and that its registration is listed in `synapse-data/homeserver.yaml` under `app_service_config_files`. Run `./setup.sh bootstrap` after changing bridge settings.
+- **Bridge generates a default config or says "Didn't find a registration file":** the container is not mounting `bridges/<name>/`. Files in `compose-files/` must use `../bridges/<name>:/data`, because Compose resolves relative paths against the included file's directory. Run `./setup.sh check` after changing Compose files.
 - **Login session lost after moving data:** restore the whole `bridges/<name>/` directory, not just `config.yaml`; the SQLite database stores the remote login and encryption state.
 - **Container was disabled:** `./setup.sh bridge-disable <name>` also removes the container. Re-enable it with `./setup.sh bridge-enable <name>`; the data directory is kept.
 

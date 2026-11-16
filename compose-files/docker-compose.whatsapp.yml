@@ -28,7 +28,7 @@ services:
     image: dock.mau.dev/mautrix/whatsapp:${BRIDGE_WHATSAPP_VERSION:-latest}
     profiles: ["bridge-whatsapp"]
     volumes:
-      - ./bridges/whatsapp:/data
+      - ../bridges/whatsapp:/data
 
 # Declared here as well so this file can be validated or imported on its own.
 # Compose merges it with the identical definition in docker-compose.yml.

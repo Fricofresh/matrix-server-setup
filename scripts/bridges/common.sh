@@ -172,6 +172,26 @@ is_valid_matrix_user_id() {
   is_valid_domain "$domain"
 }
 
+# Convert a localpart or full Matrix user ID into a full ID on the given
+# domain. Prints the full ID on success and returns 1 for invalid input or a
+# user ID on a different domain.
+bridge_normalize_user_id() {
+  local input="${1:-}"
+  local domain="${2:-}"
+
+  [[ -n "$input" && -n "$domain" ]] || return 1
+
+  if [[ "$input" == @*:* ]]; then
+    is_valid_matrix_user_id "$input" || return 1
+    [[ "${input#*:}" == "$domain" ]] || return 1
+    printf '%s\n' "$input"
+    return 0
+  fi
+
+  is_valid_matrix_user_id "@${input}:${domain}" || return 1
+  printf '@%s:%s\n' "$input" "$domain"
+}
+
 # Print the configured bridge admin user IDs, one per line.
 bridge_admin_users() {
   local value="${BRIDGE_ADMIN_USERS-}"
@@ -228,6 +248,14 @@ bridge_render_admin_permissions() {
       bridge_warn "Ignoring invalid BRIDGE_ADMIN_USERS entry '$mxid' (expected a full Matrix user ID)."
     fi
   done < <(bridge_admin_users)
+}
+
+# Warn when at least one bridge is enabled but no bridge admins are configured.
+bridge_warn_if_no_admins() {
+  [[ -n "$(bridge_enabled_names)" ]] || return 0
+  [[ -z "$(bridge_admin_users)" ]] || return 0
+
+  bridge_warn "No bridge admins configured. Run ./setup.sh adduser for a new user, or ./setup.sh add-bridge-admin <user> to promote an existing user."
 }
 
 # Generate appservice tokens for a bridge if they are missing or still have

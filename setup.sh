@@ -40,6 +40,7 @@ Usage:
   ./setup.sh shell-synapse   Open a shell in Synapse
   ./setup.sh shell-npm       Open a shell in Nginx Proxy Manager
   ./setup.sh adduser         Create a Matrix user (optionally Synapse and bridge admin)
+  ./setup.sh add-bridge-admin [USER]  Grant an existing user bridge admin permission
   ./setup.sh bridges         Show bridge status and management commands
   ./setup.sh bridge-enable NAME   Enable and start a bridge (telegram, whatsapp, signal, slack, irc)
   ./setup.sh bridge-disable NAME  Disable a bridge and remove its container (data is kept)
@@ -398,6 +399,61 @@ help_synapse() {
   compose exec synapse python -m synapse.app.homeserver --help
 }
 
+# Check whether a full Matrix user ID exists in Synapse. Returns 0 when the
+# user exists, 1 when it does not, and 2 when the check could not run (for
+# example because the stack is stopped). Querying PostgreSQL avoids needing an
+# admin access token or prompting for a password just to look the user up.
+matrix_user_exists() {
+  local mxid="${1:-}"
+  local result
+
+  is_valid_matrix_user_id "$mxid" || return 2
+  bridge_stack_running || return 2
+
+  result="$(compose exec -T postgres psql -U synapse -d synapse -tAc \
+    "SELECT 1 FROM users WHERE name = '${mxid}' LIMIT 1" 2>/dev/null)" || return 2
+
+  [[ "$result" == "1" ]]
+}
+
+# Add a user to BRIDGE_ADMIN_USERS, regenerate every enabled bridge config,
+# and restart running bridge containers so the new permission takes effect.
+grant_bridge_admin() {
+  local mxid="$1"
+  local name
+  local enabled_bridges
+  local admin
+  local already_admin="false"
+
+  enabled_bridges="$(bridge_enabled_names | tr '\n' ' ')"
+  enabled_bridges="${enabled_bridges% }"
+  [[ -n "$enabled_bridges" ]] ||
+    fail "No bridges are enabled. Enable one with ./setup.sh bridge-enable <name> first."
+
+  while IFS= read -r admin; do
+    if [[ "$admin" == "$mxid" ]]; then
+      already_admin="true"
+      break
+    fi
+  done < <(bridge_admin_users)
+
+  if [[ "$already_admin" == "true" ]]; then
+    info "$mxid is already a bridge admin."
+  else
+    bridge_add_admin_user "$mxid"
+  fi
+
+  "$ROOT_DIR/scripts/bridges.sh" configure
+  while IFS= read -r name; do
+    [[ -n "$name" ]] || continue
+    if [[ "$(bridge_container_status "$name")" == "running" ]]; then
+      compose restart "bridge-$name"
+    fi
+  done < <(bridge_enabled_names)
+
+  success "Bridge admin permission is active for $mxid on: $enabled_bridges."
+}
+
 add_user() {
   load_env
 
@@ -407,65 +463,120 @@ add_user() {
   local mxid=""
   local localpart=""
   local answer=""
-  local name=""
-  local domain_part=""
   local enabled_bridges=""
+  local user_exists="false"
+  local user_status=0
   local -a register_args=()
 
   enabled_bridges="$(bridge_enabled_names | tr '\n' ' ')"
   enabled_bridges="${enabled_bridges% }"
+
+  bridge_stack_running ||
+    fail "The stack is not running. Run ./setup.sh up first."
 
   if [[ -t 0 ]]; then
     read -r -p "Username (localpart or full @user:${DOMAIN}): " username || true
     if [[ -n "$username" ]]; then
       if [[ "$username" == @*:* ]]; then
         mxid="$username"
-        domain_part="${mxid#*:}"
-        [[ "$domain_part" == "$DOMAIN" ]] ||
-          fail "The bridge-admin user must be on $DOMAIN."
-        localpart="${mxid#@}"
-        localpart="${localpart%%:*}"
+        [[ "${mxid#*:}" == "$DOMAIN" ]] ||
+          fail "The user must be on $DOMAIN."
+        is_valid_matrix_user_id "$mxid" ||
+          fail "Invalid Matrix user ID '$mxid'."
       else
         localpart="$username"
         mxid="@${localpart}:${DOMAIN}"
+        is_valid_matrix_user_id "$mxid" ||
+          fail "Invalid username '$username'."
       fi
-      [[ "$localpart" =~ ^[A-Za-z0-9._=/-]+$ ]] ||
-        fail "Invalid username '$username'."
+      localpart="${mxid#@}"
+      localpart="${localpart%%:*}"
+    fi
+  fi
 
-      read -r -p "Create this user as a Synapse admin? [y/N]: " answer || true
-      case "$answer" in
-        [yY] | [yY][eE][sS]) admin_flag="--admin" ;;
-      esac
-
-      if [[ -n "$enabled_bridges" ]]; then
-        answer=""
-        read -r -p "Make ${mxid} an admin for the enabled bridges (${enabled_bridges})? [y/N]: " answer || true
-        case "$answer" in
-          [yY] | [yY][eE][sS]) bridge_admin="true" ;;
-        esac
+  if [[ -n "$mxid" ]]; then
+    if matrix_user_exists "$mxid"; then
+      user_exists="true"
+      info "User $mxid already exists; skipping registration."
+    else
+      user_status=$?
+      if ((user_status == 2)); then
+        fail "Could not check whether $mxid exists. Is the stack running?"
       fi
     fi
   fi
 
-  register_args=(-c /data/homeserver.yaml "$admin_flag")
-  if [[ -n "$localpart" ]]; then
-    register_args+=(-u "$localpart")
+  if [[ -n "$mxid" && "$user_exists" != "true" ]]; then
+    answer=""
+    read -r -p "Create this user as a Synapse admin? [y/N]: " answer || true
+    case "$answer" in
+      [yY] | [yY][eE][sS]) admin_flag="--admin" ;;
+    esac
   fi
-  register_args+=(http://localhost:8008)
 
-  compose exec synapse register_new_matrix_user "${register_args[@]}"
+  if [[ -n "$mxid" && -n "$enabled_bridges" ]]; then
+    answer=""
+    read -r -p "Make ${mxid} an admin for the enabled bridges (${enabled_bridges})? [y/N]: " answer || true
+    case "$answer" in
+      [yY] | [yY][eE][sS]) bridge_admin="true" ;;
+    esac
+  fi
+
+  if [[ "$user_exists" != "true" ]]; then
+    register_args=(-c /data/homeserver.yaml "$admin_flag")
+    if [[ -n "$localpart" ]]; then
+      register_args+=(-u "$localpart")
+    fi
+    register_args+=(http://localhost:8008)
+
+    compose exec synapse register_new_matrix_user "${register_args[@]}"
+  fi
 
   if [[ "$bridge_admin" == "true" ]]; then
-    bridge_add_admin_user "$mxid"
-    "$ROOT_DIR/scripts/bridges.sh" configure
-    while IFS= read -r name; do
-      [[ -n "$name" ]] || continue
-      if [[ "$(bridge_container_status "$name")" == "running" ]]; then
-        compose restart "bridge-$name"
-      fi
-    done < <(bridge_enabled_names)
-    success "Granted bridge admin permission to $mxid for: $enabled_bridges."
+    [[ -n "$mxid" ]] ||
+      fail "Cannot grant bridge admin permission without a full user ID."
+    grant_bridge_admin "$mxid"
   fi
+}
+
+# Grant bridge admin permission without creating or registering a user. This is
+# useful for existing users, including ones created directly in Synapse.
+add_bridge_admin() {
+  load_env
+
+  local input="${1:-}"
+  local mxid=""
+  local label="username"
+  local user_status=0
+
+  [[ -n "$(bridge_enabled_names)" ]] ||
+    fail "No bridges are enabled. Enable one with ./setup.sh bridge-enable <name> first."
+
+  if [[ -z "$input" ]]; then
+    [[ -t 0 ]] ||
+      fail "Usage: ./setup.sh add-bridge-admin <username|@user:${DOMAIN}>"
+    read -r -p "Username to grant bridge admin (localpart or full @user:${DOMAIN}): " input || true
+  fi
+  [[ -n "$input" ]] || fail "A username is required."
+
+  if [[ "$input" == @*:* ]]; then
+    label="Matrix user ID"
+  fi
+  mxid="$(bridge_normalize_user_id "$input" "$DOMAIN")" ||
+    fail "Invalid $label '$input' or it is not on $DOMAIN."
+
+  bridge_stack_running ||
+    fail "The stack is not running. Run ./setup.sh up first."
+
+  matrix_user_exists "$mxid" || user_status=$?
+  if ((user_status != 0)); then
+    if ((user_status == 2)); then
+      fail "Could not check whether $mxid exists. Is the stack running?"
+    fi
+    fail "User $mxid does not exist. Create it first with ./setup.sh adduser."
+  fi
+
+  grant_bridge_admin "$mxid"
 }
 
 install_stack() {
@@ -492,6 +603,7 @@ install_stack() {
     success "Enabled bridges: $enabled_bridges"
     info "Open a private chat with @<bridge>bot:$domain and send 'login' (or 'help')."
     info "Run ./setup.sh bridges for status or ./setup.sh bridge-logs <name> for logs."
+    bridge_warn_if_no_admins
   fi
 }
 
@@ -509,6 +621,7 @@ case "$cmd" in
   shell-synapse) shell_synapse ;;
   shell-npm) shell_npm ;;
   adduser) add_user ;;
+  add-bridge-admin) add_bridge_admin "${2:-}" ;;
   bridges | bridge-status) require_env; "$ROOT_DIR/scripts/bridges.sh" status ;;
   bridge-enable) require_env; shift; "$ROOT_DIR/scripts/bridges.sh" enable "$@" ;;
   bridge-disable) require_env; shift; "$ROOT_DIR/scripts/bridges.sh" disable "$@" ;;

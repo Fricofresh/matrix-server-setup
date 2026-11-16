@@ -83,6 +83,10 @@ assert_fail "treats an unset flag as disabled" bridge_flag_enabled BRIDGE_UNKNOW
 assert_eq "lists only enabled bridges" "telegram" "$(bridge_enabled_names)"
 
 # --- bridge admins ----------------------------------------------------------
+assert_eq "warns when bridges are enabled without admins" \
+  "Warning: No bridge admins configured. Run ./setup.sh adduser for a new user, or ./setup.sh add-bridge-admin <user> to promote an existing user." \
+  "$(BRIDGE_ADMIN_USERS='' bridge_warn_if_no_admins 2>&1)"
+
 assert_ok "accepts a bridge admin user ID" is_valid_matrix_user_id '@alice:example.com'
 for mxid in "" "alice" "@alice" "@:example.com" "@alice:" "@al ice:example.com" "@alice:example..com" '@alice":example.com' "@alice\\:example.com"; do
   assert_fail "rejects bridge admin user ID '$mxid'" is_valid_matrix_user_id "$mxid"
@@ -90,6 +94,7 @@ done
 
 BRIDGE_ADMIN_USERS='@alice:example.com @bob:example.com'
 export BRIDGE_ADMIN_USERS
+assert_eq "does not warn when bridge admins exist" "" "$(bridge_warn_if_no_admins 2>&1)"
 assert_eq "lists bridge admins" "@alice:example.com
 @bob:example.com" "$(bridge_admin_users)"
 assert_eq "renders bridge admin permissions" '        "@alice:example.com": admin
@@ -106,6 +111,18 @@ assert_eq "does not duplicate an existing bridge admin" \
   "$(grep '^BRIDGE_ADMIN_USERS=' "$ENV_FILE")"
 
 assert_fail "rejects an invalid bridge admin" bridge_add_admin_user "not-a-user"
+
+# --- bridge_normalize_user_id -----------------------------------------------
+assert_eq "expands a localpart to a full user ID" "@alice:example.com" \
+  "$(bridge_normalize_user_id alice example.com)"
+assert_eq "keeps a full user ID on the local domain" "@alice:example.com" \
+  "$(bridge_normalize_user_id '@alice:example.com' example.com)"
+assert_fail "rejects a user ID on another domain" \
+  bridge_normalize_user_id '@alice:other.example' example.com
+assert_fail "rejects an invalid localpart" \
+  bridge_normalize_user_id 'bad user' example.com
+assert_fail "rejects an empty localpart" \
+  bridge_normalize_user_id '' example.com
 
 BRIDGE_ADMIN_USERS='@alice:example.com not-a-user'
 export BRIDGE_ADMIN_USERS

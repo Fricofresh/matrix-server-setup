@@ -29,8 +29,8 @@ services:
       DB_MYSQL_NAME: ${NPM_DB_NAME:-npm}
       DISABLE_IPV6: "true"
     volumes:
-      - ./npm/data:/data
-      - ./npm/letsencrypt:/etc/letsencrypt
+      - ../npm/data:/data
+      - ../npm/letsencrypt:/etc/letsencrypt
     # NPM requires an external MySQL/MariaDB database. No database container
     # is bundled; set NPM_DB_HOST and the credentials in .env.
     healthcheck:
