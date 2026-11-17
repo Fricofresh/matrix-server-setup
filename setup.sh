@@ -10,7 +10,7 @@ ENV_FILE="$ROOT_DIR/.env"
 EXTERNAL_PROXY_SOURCE="$ROOT_DIR/config/compose/external-proxy.override.yml"
 EXTERNAL_PROXY_OVERRIDE="$ROOT_DIR/docker-compose.override.yml"
 INSTALL_PARENT_DIR="/opt"
-DEFAULT_INSTALL_SUBDIR="matrix-server-setup"
+DEFAULT_INSTALL_SUBDIR="matrix-server"
 
 # shellcheck source=scripts/bridges/common.sh
 source "$ROOT_DIR/scripts/bridges/common.sh"
