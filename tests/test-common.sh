@@ -63,6 +63,26 @@ for domain in \
   assert_fail "rejects domain '$domain'" is_valid_domain "$domain"
 done
 
+# --- is_valid_install_subdir ------------------------------------------------
+for subdir in matrix matrix-server-setup matrix/server team/matrix; do
+  assert_ok "accepts install subdirectory '$subdir'" is_valid_install_subdir "$subdir"
+done
+
+for subdir in \
+  "" \
+  "/opt/matrix" \
+  "matrix/" \
+  "." \
+  ".." \
+  "../matrix" \
+  "matrix/../other" \
+  "matrix/./server" \
+  "matrix//server" \
+  "mat rix" \
+  "matrix:server"; do
+  assert_fail "rejects install subdirectory '$subdir'" is_valid_install_subdir "$subdir"
+done
+
 # --- set_env_value ----------------------------------------------------------
 set_env_value DOMAIN "new.example.org"
 assert_eq "updates an existing key" "new.example.org" \

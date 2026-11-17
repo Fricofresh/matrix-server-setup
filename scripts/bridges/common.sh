@@ -75,6 +75,23 @@ is_valid_domain() {
   done
 }
 
+# Accept a relative path below /opt for the installed stack. Nested paths such
+# as "matrix" or "matrix/server" are allowed; absolute paths and "." or ".."
+# components are rejected so the installer cannot escape /opt.
+is_valid_install_subdir() {
+  local subdir="${1:-}"
+  local component
+  local -a components=()
+
+  [[ -n "$subdir" && "$subdir" != /* && "$subdir" != */ ]] || return 1
+  [[ "$subdir" =~ ^[A-Za-z0-9._/-]+$ ]] || return 1
+
+  IFS='/' read -r -a components <<<"$subdir"
+  for component in "${components[@]}"; do
+    [[ -n "$component" && "$component" != "." && "$component" != ".." ]] || return 1
+  done
+}
+
 bridge_flag_enabled() {
   local key="$1"
   local value="${!key-}"

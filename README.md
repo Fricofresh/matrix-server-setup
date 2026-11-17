@@ -2,7 +2,7 @@
 
 A self-hosted Matrix stack built with Docker Compose: Synapse, PostgreSQL, Element Web, optional Coturn, Ketesa (the successor to Synapse Admin), optional Matrix bridges, and optional Nginx Proxy Manager. NPM requires an external MySQL/MariaDB database; if you already run another reverse proxy, leave NPM disabled and point that proxy at the Matrix services.
 
-The repository also includes a guided first-run installer. It asks for the base domain, public server IP, timezone, whether to enable Coturn, whether to enable NPM, and which optional bridges to enable, generates strong random passwords (and a TURN secret when Coturn is enabled) locally, renders the service configuration, validates it, and starts Docker Compose.
+The repository also includes a guided first-run installer. It asks where below `/opt/` to install the stack, then asks for the base domain, public server IP, timezone, whether to enable Coturn, whether to enable NPM, and which optional bridges to enable, generates strong random passwords (and a TURN secret when Coturn is enabled) locally, renders the service configuration, validates it, and starts Docker Compose.
 
 ## Guided installation
 
@@ -13,16 +13,19 @@ chmod +x setup.sh
 
 The installer will:
 
-1. Check Docker and Docker Compose v2.
-2. Prompt for any missing deployment values, including the base domain.
-3. Ask whether to enable Coturn. The default is **No**, so you must explicitly answer `y` to include it.
-4. Ask whether to enable Nginx Proxy Manager. The default is **No**. If you enable it, the installer asks for the host of an external MySQL/MariaDB database, because NPM does not bundle one.
-5. Ask whether to enable each optional bridge (Telegram, WhatsApp, Signal, Slack, IRC). The default is **No** for every bridge. If Telegram is enabled, the installer also asks for a Telegram API ID and API hash from <https://my.telegram.org/apps>.
-6. Generate PostgreSQL, NPM database, bridge appservice tokens, and (if enabled) TURN secrets using `openssl rand` (with `/dev/urandom` fallback).
-7. Write a permission-protected `.env` file (`0600`).
-8. Generate Synapse, Element, Ketesa, well-known, (if enabled) Coturn, and (if enabled) bridge configuration.
-9. Validate the environment and Compose file.
-10. Start the stack.
+1. Ask for the installation subdirectory below `/opt/`. The default is `matrix-server-setup`, so the stack is installed in `/opt/matrix-server-setup`. The Compose files, scripts, and configuration templates are copied there; an existing `.env` and runtime data are preserved when the target is already an installation.
+2. Check Docker and Docker Compose v2.
+3. Prompt for any missing deployment values, including the base domain.
+4. Ask whether to enable Coturn. The default is **No**, so you must explicitly answer `y` to include it.
+5. Ask whether to enable Nginx Proxy Manager. The default is **No**. If you enable it, the installer asks for the host of an external MySQL/MariaDB database, because NPM does not bundle one.
+6. Ask whether to enable each optional bridge (Telegram, WhatsApp, Signal, Slack, IRC). The default is **No** for every bridge. If Telegram is enabled, the installer also asks for a Telegram API ID and API hash from <https://my.telegram.org/apps>.
+7. Generate PostgreSQL, NPM database, bridge appservice tokens, and (if enabled) TURN secrets using `openssl rand` (with `/dev/urandom` fallback).
+8. Write a permission-protected `.env` file (`0600`).
+9. Generate Synapse, Element, Ketesa, well-known, (if enabled) Coturn, and (if enabled) bridge configuration.
+10. Validate the environment and Compose file.
+11. Start the stack.
+
+After the install, the stack lives in the chosen `/opt/` directory. Run maintenance commands from there, for example `/opt/matrix-server-setup/setup.sh down`. The repository clone is only needed to bootstrap the installation; re-running `./setup.sh install` from the clone updates the files in the existing install directory while keeping `.env` and runtime data.
 
 Coturn is disabled unless `COTURN_ENABLED=true` in `.env`, NPM is disabled unless `NPM_ENABLED=true`, and each bridge is disabled unless its `BRIDGE_<NAME>_ENABLED` variable is `true`. Coturn and NPM changes are applied with `./setup.sh up`; use `./setup.sh down` first when disabling either one. Bridges can be enabled or disabled at any time without stopping the stack with `./setup.sh bridge-enable <name>` and `./setup.sh bridge-disable <name>`.
 
@@ -105,7 +108,7 @@ The stack is split across several Compose files so the optional services are eas
 | `docker-compose.override.yml` | Generated external-proxy port mappings (created when NPM is disabled) | Docker Compose auto-loads override files |
 | `config/compose/external-proxy.override.yml` | Source template for the generated override | `setup.sh` |
 
-`docker-compose.yml` imports the optional files with Compose's `include` directive, so plain `docker compose ...` commands still see the full model. Compose resolves relative paths inside an included file against that file's directory, so bind mounts in `compose-files/` use `../` to reach the project root. Optional services use profiles and only start when their profile is active:
+`docker-compose.yml` imports the optional files with Compose's `include` directive, so plain `docker compose ...` commands still see the full model. Compose resolves relative paths inside an included file against that file's directory, so bind mounts in `compose-files/` use `../` to reach the install directory. Optional services use profiles and only start when their profile is active:
 
 ```bash
 docker compose --profile npm up -d
@@ -167,7 +170,7 @@ dig +short _matrix-fed._tcp.DOMAIN SRV   # only if you created the SRV record
 
 1. Clone the repository.
 2. Optionally copy `.env.example` to `.env` and set `DOMAIN`, `SERVER_IP`, `NPM_ENABLED`, and any `BRIDGE_<NAME>_ENABLED` values (bootstrap creates `.env` automatically if it is missing). `SERVER_IP` is only required when Coturn is enabled; otherwise it is an optional hint for the DNS A records. If you enable NPM, also set `NPM_DB_HOST` and the database credentials. If you enable Telegram, set `BRIDGE_TELEGRAM_API_ID` and `BRIDGE_TELEGRAM_API_HASH`.
-3. Run the guided setup:
+3. Run the guided setup. It asks for the installation subdirectory under `/opt/` (default `/opt/matrix-server-setup`), copies the stack there, and continues from that directory:
 
 ```bash
 git clone https://github.com/Fricofresh/matrix-server-setup.git
@@ -185,10 +188,14 @@ Or run the steps individually:
 
 `bootstrap` prompts for missing values and generates random secrets. It renders the configuration into `config/generated/` and copies it to the runtime paths that are bind-mounted into the containers (`synapse-data/`, `element/`, `ketesa/`, `nginx/`, `coturn/` when enabled, and `bridges/<name>/` for enabled bridges). It also generates the Synapse signing key on first run and preserves it afterwards. `up` runs `bootstrap`, validates the result, and starts the stack.
 
+The guided install runs these commands from the directory below `/opt/` that you choose. Use the `setup.sh` in that directory for all later maintenance commands, for example `cd /opt/matrix-server-setup` first.
+
 ## Commands
 
+Run the commands from the installed directory (for example `cd /opt/matrix-server-setup`):
+
 ```bash
-./setup.sh install         # guided setup, generate config, validate, and start
+./setup.sh install         # guided setup; installs below /opt/, generates config, validates, and starts
 ./setup.sh init            # create .env interactively with random secrets
 ./setup.sh bootstrap       # generate .env, config/generated/*, and runtime copies
 ./setup.sh validate        # validate env vars and generated config
@@ -355,7 +362,7 @@ If the reverse proxy itself runs in a container on the same Docker host, you can
 
 Keep the published ports bound to `127.0.0.1` so they are not reachable from the internet. The well-known service sends `Content-Type: application/json` and `Access-Control-Allow-Origin: *`; make sure your proxy preserves those response headers.
 
-Because Docker Compose auto-loads `docker-compose.override.yml`, plain `docker compose up` works from the project root without extra `-f` flags. If you enable NPM later, run `./setup.sh bootstrap` (or `./setup.sh up`) so the override is removed. When NPM is enabled, use `./setup.sh up` because NPM runs behind a Compose profile.
+Because Docker Compose auto-loads `docker-compose.override.yml`, plain `docker compose up` works from the install directory without extra `-f` flags. If you enable NPM later, run `./setup.sh bootstrap` (or `./setup.sh up`) so the override is removed. When NPM is enabled, use `./setup.sh up` because NPM runs behind a Compose profile.
 
 ## Services
 

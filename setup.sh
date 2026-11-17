@@ -9,6 +9,8 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 ENV_FILE="$ROOT_DIR/.env"
 EXTERNAL_PROXY_SOURCE="$ROOT_DIR/config/compose/external-proxy.override.yml"
 EXTERNAL_PROXY_OVERRIDE="$ROOT_DIR/docker-compose.override.yml"
+INSTALL_PARENT_DIR="/opt"
+DEFAULT_INSTALL_SUBDIR="matrix-server-setup"
 
 # shellcheck source=scripts/bridges/common.sh
 source "$ROOT_DIR/scripts/bridges/common.sh"
@@ -28,7 +30,7 @@ usage() {
   cat <<'EOF'
 Usage:
   ./setup.sh                 Run the guided first-time setup
-  ./setup.sh install         Run guided setup, generate config, validate, and start
+  ./setup.sh install         Run guided setup (installs under /opt/), generate config, validate, and start
   ./setup.sh init            Create .env interactively with random secrets
   ./setup.sh bootstrap       Generate runtime config from .env
   ./setup.sh validate        Validate .env and generated config
@@ -141,6 +143,86 @@ prompt_nonempty() {
   fi
   [ -n "$value" ] || fail "$label cannot be empty"
   printf '%s' "$value"
+}
+
+# Ask where below /opt the stack should be installed. The answer is a relative
+# path, so "matrix" installs to /opt/matrix. Non-interactive runs use the
+# default so automation keeps working.
+prompt_install_subdir() {
+  local default_subdir="$1" answer
+
+  if [[ ! -t 0 ]]; then
+    printf '%s' "$default_subdir"
+    return 0
+  fi
+
+  while true; do
+    read -r -p "Installation subdirectory under ${INSTALL_PARENT_DIR}/ [$default_subdir]: " answer || answer=""
+    answer="${answer:-$default_subdir}"
+    # Be forgiving when the user types the full path despite the prompt.
+    if [[ "$answer" == "$INSTALL_PARENT_DIR"/* ]]; then
+      answer="${answer#"$INSTALL_PARENT_DIR"/}"
+    fi
+    if is_valid_install_subdir "$answer"; then
+      printf '%s' "$answer"
+      return 0
+    fi
+    warn "Enter a relative path such as 'matrix' or 'matrix/server' (no '..', no absolute paths outside ${INSTALL_PARENT_DIR}/)."
+  done
+}
+
+# Copy the installer and the files required at runtime into the install
+# directory. Existing runtime data, generated config, and .env are kept so this
+# also works as an in-place upgrade.
+install_project_files() {
+  local dest="$1"
+  local item
+  local -a files=(setup.sh README.md docker-compose.yml .env.example)
+  local -a dirs=(compose-files config/templates config/nginx config/compose scripts)
+
+  install -d -m 755 "$dest"
+  for item in "${files[@]}"; do
+    [[ -f "$ROOT_DIR/$item" ]] || fail "Missing required installer file: $ROOT_DIR/$item"
+    cp -a "$ROOT_DIR/$item" "$dest/"
+  done
+  for item in "${dirs[@]}"; do
+    [[ -d "$ROOT_DIR/$item" ]] || fail "Missing required installer directory: $ROOT_DIR/$item"
+    install -d "$dest/$item"
+    cp -a "$ROOT_DIR/$item/." "$dest/$item/"
+  done
+
+  # Preserve a pre-configured .env, but never overwrite the one in an existing
+  # installation.
+  if [[ -f "$ENV_FILE" && ! -f "$dest/.env" ]]; then
+    install -m 600 "$ENV_FILE" "$dest/.env"
+  fi
+}
+
+# The guided install copies the stack into /opt/<subdirectory> and re-runs
+# itself from there. Running setup.sh from an existing /opt installation skips
+# this step.
+install_to_opt() {
+  local subdir dest opt_root
+
+  opt_root="$(cd "$INSTALL_PARENT_DIR" && pwd -P)"
+  if [[ "$ROOT_DIR" == "$INSTALL_PARENT_DIR"/* || "$ROOT_DIR" == "$opt_root"/* ]]; then
+    return 0
+  fi
+
+  subdir="$(prompt_install_subdir "$DEFAULT_INSTALL_SUBDIR")"
+  dest="$INSTALL_PARENT_DIR/$subdir"
+
+  mkdir -p "$dest"
+  dest="$(cd "$dest" && pwd -P)"
+  [[ "$dest" == "$INSTALL_PARENT_DIR"/* || "$dest" == "$opt_root"/* ]] ||
+    fail "Installation path $dest is not under $INSTALL_PARENT_DIR/."
+
+  info "Installing the Docker Compose files in $dest..."
+  install_project_files "$dest"
+  success "Installed the stack files in $dest."
+  info "Continuing setup from $dest."
+
+  exec "$dest/setup.sh" install
 }
 
 init_env() {
@@ -582,6 +664,7 @@ add_bridge_admin() {
 install_stack() {
   require_command docker
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required."
+  install_to_opt
   init_env
   # `up` runs bootstrap and validate itself, so only check Compose here.
   check
@@ -605,6 +688,7 @@ install_stack() {
     info "Run ./setup.sh bridges for status or ./setup.sh bridge-logs <name> for logs."
     bridge_warn_if_no_admins
   fi
+  info "Stack files and .env are in $ROOT_DIR. Run maintenance commands from there, for example: $ROOT_DIR/setup.sh down"
 }
 
 cmd="${1:-install}"
