@@ -102,6 +102,28 @@ assert_fail "treats an unset flag as disabled" bridge_flag_enabled BRIDGE_UNKNOW
 
 assert_eq "lists only enabled bridges" "telegram" "$(bridge_enabled_names)"
 
+# --- automatic double puppeting ---------------------------------------------
+assert_fail "double puppeting is disabled by default" bridge_doublepuppet_enabled
+
+BRIDGE_DOUBLEPUPPET_ENABLED=true
+assert_ok "enables double puppeting with the flag" bridge_doublepuppet_enabled
+assert_fail "dies without a token when enabled" bridge_render_doublepuppet_config
+
+assert_eq "renders the double_puppet section when enabled" \
+  '# Allow users on this homeserver to use automatic double puppeting. This uses
+# a separate, non-exclusive appservice registration shared by all bridges, so
+# the bridge can act as the user'"'"'s real Matrix account.
+double_puppet:
+    secrets:
+        "example.com": "as_token:secret-token"' \
+  "$(DOMAIN='example.com' BRIDGE_DOUBLEPUPPET_AS_TOKEN=secret-token bridge_render_doublepuppet_config)"
+
+BRIDGE_DOUBLEPUPPET_ENABLED=false
+assert_eq "renders a comment when double puppeting is disabled" \
+  '# Automatic double puppeting is disabled (BRIDGE_DOUBLEPUPPET_ENABLED=false).
+# New portal rooms show up as normal invites that you accept manually.' \
+  "$(bridge_render_doublepuppet_config)"
+
 # --- bridge admins ----------------------------------------------------------
 assert_eq "warns when bridges are enabled without admins" \
   "Warning: No bridge admins configured. Run ./setup.sh adduser for a new user, or ./setup.sh add-bridge-admin <user> to promote an existing user." \

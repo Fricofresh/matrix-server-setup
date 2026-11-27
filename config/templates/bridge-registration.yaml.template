@@ -8,6 +8,11 @@ namespaces:
     users:
         - regex: ^@${BRIDGE_NAME}_.*:${BRIDGE_DOMAIN_REGEX}$
           exclusive: true
+        # The bridge bot user must be covered by this appservice's user
+        # namespace so Synapse accepts the appservice login the bridge uses to
+        # create its device for end-to-bridge encryption.
+        - regex: ^@${BRIDGE_BOT_USERNAME}:${BRIDGE_DOMAIN_REGEX}$
+          exclusive: true
     aliases:
         - regex: ^#${BRIDGE_NAME}_.*:${BRIDGE_DOMAIN_REGEX}$
           exclusive: true

@@ -36,12 +36,27 @@ ${BRIDGE_ADMIN_PERMISSIONS}
 matrix:
     federate_rooms: true
 
-# Allow users on this homeserver to use automatic double puppeting. This uses
-# a separate, non-exclusive appservice registration shared by all bridges, so
-# the bridge can act as the user's real Matrix account.
-double_puppet:
-    secrets:
-        "${BRIDGE_DOMAIN}": "as_token:${BRIDGE_DOUBLEPUPPET_AS_TOKEN}"
+# End-to-bridge encryption. With allow=true the bridge can send and receive
+# both encrypted and unencrypted messages: it works in encrypted rooms, and
+# unencrypted rooms keep working as before. default=false leaves new portal
+# rooms unencrypted; you can still enable encryption in a room manually and
+# the bridge will follow. The bridge bot logs in as a device on Synapse, so
+# no experimental Synapse features are needed.
+encryption:
+    allow: ${BRIDGE_E2BE_ENABLED}
+    default: false
+    require: false
+    appservice: false
+    msc4190: false
+    self_sign: false
+    allow_key_sharing: true
+    pickle_key: "${BRIDGE_E2BE_PICKLE_KEY}"
+    verification_levels:
+        receive: unverified
+        send: unverified
+        share: unverified
+
+${BRIDGE_DOUBLEPUPPET_CONFIG}
 
 logging:
     min_level: info

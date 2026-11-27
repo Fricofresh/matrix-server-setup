@@ -229,6 +229,7 @@ for entry in \
   "DEFAULT_TIMEZONE=UTC" \
   "COTURN_ENABLED=false" \
   "NPM_ENABLED=false" \
+  "BRIDGE_E2BE_ENABLED=true" \
   "NPM_DB_PORT=3306" \
   "NPM_DB_USER=npm" \
   "NPM_DB_NAME=npm" \
@@ -236,7 +237,7 @@ for entry in \
   "KETESA_PORT=8082" \
   "WELLKNOWN_PORT=8083" \
   "SYNAPSE_VERSION=latest" \
-  "POSTGRES_VERSION=latest" \
+  "POSTGRES_VERSION=19" \
   "ELEMENT_VERSION=latest" \
   "NPM_VERSION=latest" \
   "COTURN_VERSION=latest" \
@@ -295,8 +296,8 @@ if bridge_flag_enabled BRIDGE_TELEGRAM_ENABLED; then
 fi
 
 # Automatic double puppeting uses one shared appservice. Generate its tokens
-# when at least one bridge is enabled.
-if [[ -n "$(bridge_enabled_names)" ]]; then
+# when at least one bridge is enabled and BRIDGE_DOUBLEPUPPET_ENABLED is true.
+if [[ -n "$(bridge_enabled_names)" ]] && bridge_flag_enabled BRIDGE_DOUBLEPUPPET_ENABLED; then
   for token_key in BRIDGE_DOUBLEPUPPET_AS_TOKEN BRIDGE_DOUBLEPUPPET_HS_TOKEN; do
     current="${!token_key-}"
     if [[ -z "$current" || "$current" == "change-me" ]]; then
@@ -306,14 +307,15 @@ if [[ -n "$(bridge_enabled_names)" ]]; then
   done
 fi
 
-# Appservice tokens are only generated for enabled bridges. os.environ values
-# are not updated by set_env(), so read the enable flags back from the file.
+# Appservice tokens and the end-to-bridge pickle key are only generated for
+# enabled bridges. os.environ values are not updated by set_env(), so read
+# the enable flags back from the file.
 for name in "${BRIDGE_NAMES[@]}"; do
   if ! bridge_is_enabled "$name"; then
     continue
   fi
   upper="$(bridge_upper "$name")"
-  for token_key in "BRIDGE_${upper}_AS_TOKEN" "BRIDGE_${upper}_HS_TOKEN"; do
+  for token_key in "BRIDGE_${upper}_AS_TOKEN" "BRIDGE_${upper}_HS_TOKEN" "BRIDGE_${upper}_PICKLE_KEY"; do
     current="${!token_key-}"
     if [[ -z "$current" || "$current" == "change-me" ]]; then
       current="$(generate_secret)"

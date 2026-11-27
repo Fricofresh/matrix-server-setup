@@ -39,6 +39,11 @@ while IFS= read -r bridge_name; do
   [[ -n "$bridge_name" ]] && bridge_enabled+=("$bridge_name")
 done < <(bridge_enabled_names)
 
+doublepuppet_enabled=false
+if bridge_flag_enabled BRIDGE_DOUBLEPUPPET_ENABLED; then
+  doublepuppet_enabled=true
+fi
+
 required_vars=(
   DOMAIN
   POSTGRES_PASSWORD
@@ -61,12 +66,13 @@ for bridge_name in "${bridge_enabled[@]}"; do
   required_vars+=(
     "BRIDGE_${bridge_upper_name}_AS_TOKEN"
     "BRIDGE_${bridge_upper_name}_HS_TOKEN"
+    "BRIDGE_${bridge_upper_name}_PICKLE_KEY"
   )
   if [[ "$bridge_name" == "telegram" ]]; then
     required_vars+=(BRIDGE_TELEGRAM_API_ID BRIDGE_TELEGRAM_API_HASH)
   fi
 done
-if ((${#bridge_enabled[@]} > 0)); then
+if ((${#bridge_enabled[@]} > 0)) && [[ "$doublepuppet_enabled" == "true" ]]; then
   required_vars+=(BRIDGE_DOUBLEPUPPET_AS_TOKEN BRIDGE_DOUBLEPUPPET_HS_TOKEN)
 fi
 
@@ -145,7 +151,7 @@ for bridge_name in "${bridge_enabled[@]}"; do
     "$OUT_DIR/bridges/$bridge_name/registration.yaml"
   )
 done
-if ((${#bridge_enabled[@]} > 0)); then
+if ((${#bridge_enabled[@]} > 0)) && [[ "$doublepuppet_enabled" == "true" ]]; then
   generated_files+=("$OUT_DIR/bridges/doublepuppet-registration.yaml")
 fi
 
@@ -197,10 +203,21 @@ for bridge_name in "${bridge_enabled[@]}"; do
     fail "$bridge_name config has the wrong homeserver domain"
   grep -q '^    type: sqlite3-fk-wal$' "$config_path" ||
     fail "$bridge_name config does not use SQLite"
+  case "${BRIDGE_E2BE_ENABLED:-false}" in
+    [Tt][Rr][Uu][Ee] | [Yy][Ee][Ss] | [Oo][Nn] | 1) e2be="true" ;;
+    *) e2be="false" ;;
+  esac
+  grep -q "^    allow: ${e2be}$" "$config_path" ||
+    fail "$bridge_name config does not enable encryption (allow: ${e2be})"
+  grep -Fq "regex: ^@${bridge_bot}:${domain_regex}$" "$registration_path" ||
+    fail "$bridge_name registration is missing the bridge bot user namespace"
   grep -q "^    as_token: \"${!bridge_as_key}\"$" "$config_path" ||
     fail "$bridge_name config has the wrong as_token"
   grep -q "^    hs_token: \"${!bridge_hs_key}\"$" "$config_path" ||
     fail "$bridge_name config has the wrong hs_token"
+  bridge_pickle_key="BRIDGE_${bridge_upper_name}_PICKLE_KEY"
+  grep -Fq "pickle_key: \"${!bridge_pickle_key}\"" "$config_path" ||
+    fail "$bridge_name config has the wrong encryption pickle key"
   grep -q "^    username_template: \"${bridge_name}_{{.}}\"$" "$config_path" ||
     fail "$bridge_name config has the wrong username_template"
   grep -q "^id: ${bridge_name}$" "$registration_path" ||
@@ -213,8 +230,14 @@ for bridge_name in "${bridge_enabled[@]}"; do
     fail "$bridge_name registration has the wrong user namespace"
   grep -Fq "regex: ^#${bridge_name}_.*:${domain_regex}$" "$registration_path" ||
     fail "$bridge_name registration has the wrong alias namespace"
-  grep -Fq "\"as_token:${BRIDGE_DOUBLEPUPPET_AS_TOKEN}\"" "$config_path" ||
-    fail "$bridge_name config does not use the shared double-puppeting appservice"
+  if [[ "$doublepuppet_enabled" == "true" ]]; then
+    grep -Fq "\"as_token:${BRIDGE_DOUBLEPUPPET_AS_TOKEN}\"" "$config_path" ||
+      fail "$bridge_name config does not use the shared double-puppeting appservice"
+  else
+    if grep -q '^double_puppet:' "$config_path"; then
+      fail "$bridge_name config still enables automatic double puppeting (run ./setup.sh bootstrap)"
+    fi
+  fi
   while IFS= read -r admin_mxid; do
     [[ -n "$admin_mxid" ]] || continue
     grep -Fq "        \"${admin_mxid}\": admin" "$config_path" ||
@@ -222,7 +245,7 @@ for bridge_name in "${bridge_enabled[@]}"; do
   done < <(bridge_admin_users)
 done
 
-if ((${#bridge_enabled[@]} > 0)); then
+if ((${#bridge_enabled[@]} > 0)) && [[ "$doublepuppet_enabled" == "true" ]]; then
   doublepuppet_registration="$OUT_DIR/bridges/doublepuppet-registration.yaml"
   grep -q '/data/bridges/doublepuppet-registration.yaml' "$OUT_DIR/homeserver.yaml" ||
     fail "homeserver.yaml is missing the double-puppeting appservice registration"
@@ -242,7 +265,7 @@ if ((${#bridge_enabled[@]} > 0)); then
     fail "doublepuppet registration must not use an exclusive namespace"
 else
   if grep -q '/data/bridges/doublepuppet-registration.yaml' "$OUT_DIR/homeserver.yaml"; then
-    fail "homeserver.yaml still references the double-puppeting appservice but no bridges are enabled (run ./setup.sh bootstrap)"
+    fail "homeserver.yaml still references the double-puppeting appservice but no bridges are enabled or automatic double puppeting is disabled (run ./setup.sh bootstrap)"
   fi
 fi
 
@@ -286,7 +309,7 @@ for bridge_name in "${bridge_enabled[@]}"; do
     "$OUT_DIR/bridges/$bridge_name/registration.yaml" \
     "$ROOT_DIR/synapse-data/bridges/$bridge_name-registration.yaml"
 done
-if ((${#bridge_enabled[@]} > 0)); then
+if ((${#bridge_enabled[@]} > 0)) && [[ "$doublepuppet_enabled" == "true" ]]; then
   check_runtime_copy \
     "$OUT_DIR/bridges/doublepuppet-registration.yaml" \
     "$ROOT_DIR/synapse-data/bridges/doublepuppet-registration.yaml"
@@ -332,7 +355,7 @@ for bridge_name in "${bridge_enabled[@]}"; do
   fi
 done
 
-if ((${#bridge_enabled[@]} > 0)); then
+if ((${#bridge_enabled[@]} > 0)) && [[ "$doublepuppet_enabled" == "true" ]]; then
   doublepuppet_path="$ROOT_DIR/synapse-data/bridges/doublepuppet-registration.yaml"
   doublepuppet_mode="$(stat -c '%a' "$doublepuppet_path")"
   doublepuppet_owner="$(stat -c '%u' "$doublepuppet_path")"
@@ -372,7 +395,7 @@ for bridge_name in "${bridge_enabled[@]}"; do
     "$OUT_DIR/bridges/$bridge_name/registration.yaml"
   )
 done
-if ((${#bridge_enabled[@]} > 0)); then
+if ((${#bridge_enabled[@]} > 0)) && [[ "$doublepuppet_enabled" == "true" ]]; then
   yaml_files+=("$OUT_DIR/bridges/doublepuppet-registration.yaml")
 fi
 

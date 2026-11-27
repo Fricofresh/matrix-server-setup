@@ -190,6 +190,8 @@ Or run the steps individually:
 
 The guided install runs these commands from the directory below `/opt/` that you choose. Use the `setup.sh` in that directory for all later maintenance commands, for example `cd /opt/matrix-server` first.
 
+On a new installation (no existing `.env`), the guided setup offers to create the first Matrix user after the stack starts. This is optional; you can skip it and run `./setup.sh adduser` later.
+
 ## Commands
 
 Run the commands from the installed directory (for example `cd /opt/matrix-server`):
@@ -247,11 +249,17 @@ BRIDGE_IRC_ENABLED=false
 # Required when BRIDGE_TELEGRAM_ENABLED=true.
 BRIDGE_TELEGRAM_API_ID=
 BRIDGE_TELEGRAM_API_HASH=
+# End-to-bridge encryption. When true, the bridges work in encrypted Matrix
+# rooms and unencrypted rooms keep working. A pickle key is generated for each
+# enabled bridge; it decrypts the bridge's stored encryption keys.
+BRIDGE_E2BE_ENABLED=true
 # Optional space-separated Matrix user IDs that get admin permission on every
 # enabled bridge (for example '@alice:example.com @bob:example.com').
 BRIDGE_ADMIN_USERS=
 # Shared automatic double-puppeting appservice, generated when any bridge is
-# enabled. The per-bridge appservice tokens are generated for enabled bridges.
+# enabled and BRIDGE_DOUBLEPUPPET_ENABLED=true. The per-bridge appservice
+# tokens are generated for enabled bridges.
+BRIDGE_DOUBLEPUPPET_ENABLED=false
 BRIDGE_DOUBLEPUPPET_AS_TOKEN=change-me
 BRIDGE_DOUBLEPUPPET_HS_TOKEN=change-me
 BRIDGE_TELEGRAM_AS_TOKEN=change-me
@@ -264,6 +272,12 @@ BRIDGE_SLACK_AS_TOKEN=change-me
 BRIDGE_SLACK_HS_TOKEN=change-me
 BRIDGE_IRC_AS_TOKEN=change-me
 BRIDGE_IRC_HS_TOKEN=change-me
+# Generated per enabled bridge together with the appservice tokens.
+BRIDGE_TELEGRAM_PICKLE_KEY=change-me
+BRIDGE_WHATSAPP_PICKLE_KEY=change-me
+BRIDGE_SIGNAL_PICKLE_KEY=change-me
+BRIDGE_SLACK_PICKLE_KEY=change-me
+BRIDGE_IRC_PICKLE_KEY=change-me
 
 # Localhost ports used when NPM is disabled.
 ELEMENT_PORT=8081
@@ -279,7 +293,7 @@ SYNAPSE_FORM_SECRET=change-me
 SYNAPSE_REGISTRATION_SECRET=change-me
 
 SYNAPSE_VERSION=latest
-POSTGRES_VERSION=latest
+POSTGRES_VERSION=19
 ELEMENT_VERSION=latest
 NPM_VERSION=latest
 COTURN_VERSION=latest
@@ -294,9 +308,9 @@ BRIDGE_IRC_VERSION=latest
 
 `./setup.sh init` copies `.env.example` to `.env` and then replaces the deployment-specific values, so `.env.example` is the single source of truth for the variable list, comments, and defaults. `change-me` secret values are replaced with random secrets by `init` or `bootstrap`. `.env` is written with mode `600`. `TURN_SHARED_SECRET` is only required and only rendered into the configuration when `COTURN_ENABLED=true`; the guided setup asks before enabling Coturn and defaults to No.
 
-Each bridge has a `BRIDGE_<NAME>_ENABLED` flag. When it is `true`, `bootstrap` generates the two appservice tokens (`BRIDGE_<NAME>_AS_TOKEN` and `BRIDGE_<NAME>_HS_TOKEN`) if they are missing or still set to `change-me`, renders `config/generated/bridges/<name>/config.yaml` and `registration.yaml`, and adds the registration to Synapse. Telegram additionally requires `BRIDGE_TELEGRAM_API_ID` (numeric) and `BRIDGE_TELEGRAM_API_HASH`; the guided setup asks for them when Telegram is enabled. The other bridges only need their enabled flag.
+Each bridge has a `BRIDGE_<NAME>_ENABLED` flag. When it is `true`, `bootstrap` generates the two appservice tokens (`BRIDGE_<NAME>_AS_TOKEN` and `BRIDGE_<NAME>_HS_TOKEN`) and the end-to-bridge encryption pickle key (`BRIDGE_<NAME>_PICKLE_KEY`) if they are missing or still set to `change-me`, renders `config/generated/bridges/<name>/config.yaml` and `registration.yaml`, and adds the registration to Synapse. Telegram additionally requires `BRIDGE_TELEGRAM_API_ID` (numeric) and `BRIDGE_TELEGRAM_API_HASH`; the guided setup asks for them when Telegram is enabled. The other bridges only need their enabled flag.
 
-When at least one bridge is enabled, bootstrap also creates a shared `doublepuppet` appservice registration and generates `BRIDGE_DOUBLEPUPPET_AS_TOKEN`/`BRIDGE_DOUBLEPUPPET_HS_TOKEN`. This is what lets bridges send messages as users' real Matrix accounts (automatic double puppeting). The double-puppeting appservice uses a non-exclusive user namespace and an explicit null URL, so Synapse never pushes events to it.
+When at least one bridge is enabled and `BRIDGE_DOUBLEPUPPET_ENABLED=true`, bootstrap also creates a shared `doublepuppet` appservice registration and generates `BRIDGE_DOUBLEPUPPET_AS_TOKEN`/`BRIDGE_DOUBLEPUPPET_HS_TOKEN`. This is what lets bridges act as users' real Matrix accounts (automatic double puppeting): new portal rooms are joined with the user's own account immediately instead of waiting for the invite to be accepted. The double-puppeting appservice uses a non-exclusive user namespace and an explicit null URL, so Synapse never pushes events to it. With the default `BRIDGE_DOUBLEPUPPET_ENABLED=false`, the registration is not created, and new portal rooms show up as normal invites that you accept manually in your Matrix client.
 
 When `NPM_ENABLED=true`, `NPM_DB_HOST` is required. Create the database and user (`NPM_DB_NAME`, `NPM_DB_USER`, `NPM_DB_PASSWORD`) on that server before starting the stack. The database server does not need to be on the Docker host, but it must be reachable from the `npm` container.
 
@@ -304,7 +318,7 @@ When `NPM_ENABLED=false`, `setup.sh` generates `docker-compose.override.yml` fro
 
 `DEFAULT_TIMEZONE` must be an IANA time zone name such as `Europe/Berlin` or `America/New_York`. The guided installer detects the host's time zone and uses it as the prompt default, but it always asks before writing the value. Avoid POSIX offset strings such as `GMT+2`: glibc and Docker interpret them with the opposite sign (`GMT+2` means UTC-2).
 
-> **Tip:** pin the image versions after the first successful deployment. `latest` is convenient for setup but a major PostgreSQL or MariaDB upgrade can make the data directory incompatible.
+> **Tip:** pin the image versions after the first successful deployment. `latest` is convenient for setup but a major PostgreSQL or MariaDB upgrade can make the data directory incompatible. `POSTGRES_VERSION` is pinned to a major (`19`) for this reason; upgrade major versions deliberately with the [PostgreSQL major upgrade](#postgresql-major-upgrade-18-to-19) procedure.
 
 ## Nginx Proxy Manager configuration
 
@@ -428,15 +442,21 @@ Manage them with:
 Generated and runtime files:
 
 - `config/generated/bridges/<name>/config.yaml` and `registration.yaml` — source configuration
-- `config/generated/bridges/doublepuppet-registration.yaml` — shared automatic double-puppeting appservice
+- `config/generated/bridges/doublepuppet-registration.yaml` — shared automatic double-puppeting appservice (only when `BRIDGE_DOUBLEPUPPET_ENABLED=true`)
 - `bridges/<name>/config.yaml` and `registration.yaml` — bind-mounted into the bridge at `/data`
 - `bridges/<name>/mautrix-<name>.db` — per-bridge SQLite database (created on first start)
 - `synapse-data/bridges/<name>-registration.yaml` — appservice registration read by Synapse
-- `synapse-data/bridges/doublepuppet-registration.yaml` — shared double-puppeting registration read by Synapse
+- `synapse-data/bridges/doublepuppet-registration.yaml` — shared double-puppeting registration read by Synapse (only when `BRIDGE_DOUBLEPUPPET_ENABLED=true`)
 
 The bridge config uses SQLite (`sqlite3-fk-wal`) so no extra PostgreSQL database is needed. Bridge containers have no published ports: they connect outbound to the remote network and Synapse reaches them by container name on the internal `matrix` network.
 
-Automatic double puppeting is enabled through a shared, non-exclusive `doublepuppet` appservice. It lets messages sent from Matrix use the user's real Matrix account instead of a ghost, and is safe to share across all bridges on this homeserver. If you ever rotate `BRIDGE_DOUBLEPUPPET_AS_TOKEN`, run `./setup.sh bootstrap` and restart Synapse.
+Automatic double puppeting is controlled by `BRIDGE_DOUBLEPUPPET_ENABLED` (default `false`). When enabled, a shared, non-exclusive `doublepuppet` appservice lets the bridges join your real Matrix account into new portal rooms right away; set it to `true` and run `./setup.sh bootstrap` to enable. When disabled, the bridges never act as your Matrix account, and new portal rooms show up as normal invites that you accept manually. If you ever rotate `BRIDGE_DOUBLEPUPPET_AS_TOKEN`, run `./setup.sh bootstrap` and restart Synapse.
+
+#### End-to-bridge encryption
+
+Bridges support end-to-bridge encryption, controlled by `BRIDGE_E2BE_ENABLED` (default `true`). Both encrypted and unencrypted messages work at the same time: the bridge participates in encrypted Matrix rooms (decrypting incoming events and encrypting its own outgoing events), and unencrypted rooms keep working exactly as before. New portal rooms are still created unencrypted; if you enable encryption in a room manually, the bridge follows automatically.
+
+When encryption is enabled, the bridge bot logs in to Synapse as its own device, and `bootstrap` generates a random pickle key per bridge (`BRIDGE_<NAME>_PICKLE_KEY`). The pickle key decrypts the encryption state stored in the bridge database, so never rotate it: if it changes, the bridge can no longer read its stored encryption state and the affected bridge has to rebuild it (for example by deleting `bridges/<name>/mautrix-<name>.db` and logging in again). No experimental Synapse features are required because the bridge uses its own device sync connection.
 
 #### Bridge admins
 
@@ -592,10 +612,143 @@ Run the import as a superuser (the default `synapse` role of the bundled image i
 - The old schema is applied as-is. Do not let the new Synapse version create its schema first, or the restored `schema_version` rows will no longer match the tables. Synapse applies any remaining migrations on first start.
 - The generated bridge config uses SQLite. To keep the imported `signal`/`telegram`/`whatsapp` data, set each bridge's `database` block to `type: postgres` with a matching `uri`. Remember that `./setup.sh bootstrap` re-renders `bridges/<name>/config.yaml` from the template, so persist the change there.
 - The database is only part of the state. Copy `synapse-data/signing.key` (the server identity), `synapse-data/media_store/`, `.env`, and the bridge session files as well. Keep the old server running until the new one is verified.
-- `pg_dump` from the August 2025 PostgreSQL releases onwards emits `\restrict`/`\unrestrict`, which older `psql` clients reject with `invalid command \restrict`. The importer strips these meta-commands automatically, so it works with any client; set `SANITIZE_RESTRICT=0` to keep them. With the default `POSTGRES_VERSION=latest` the bundled client is new enough and does not need this, but it matters if you pin an older image such as `16.4`.
-- `POSTGRES_VERSION=latest` follows the newest PostgreSQL major. If `postgres-data/` was already initialized by an older major, the container will refuse to start. For a migration the target database is empty anyway: stop the stack, remove `postgres-data/`, and let the current image initialize it. Pin a specific version if you need to keep an existing data directory.
+- `pg_dump` from the August 2025 PostgreSQL releases onwards emits `\restrict`/`\unrestrict`, which older `psql` clients reject with `invalid command \restrict`. The importer strips these meta-commands automatically, so it works with any client; set `SANITIZE_RESTRICT=0` to keep them. With the pinned `POSTGRES_VERSION=19` the bundled client is new enough and does not need this, but it matters if you pin an older image such as `16.4`.
+- `POSTGRES_VERSION` is pinned to a major (currently `19`). If `postgres-data/` was initialized by an older major, the container refuses to start; see [PostgreSQL major upgrade (18 to 19)](#postgresql-major-upgrade-18-to-19) for the dump/restore procedure.
 
-## Troubleshooting
+## PostgreSQL major upgrade (18 to 19)
+
+PostgreSQL 18+ Docker images store the data directory in a major-specific
+subdirectory (`PGDATA=/var/lib/postgresql/<major>/docker`). The compose file
+therefore mounts the parent directory, `./postgres-data:/var/lib/postgresql`,
+so the mount path stays stable across future major upgrades. With
+`POSTGRES_VERSION=19`, a fresh install initializes its cluster at
+`postgres-data/19/docker`.
+
+A data directory initialized by PostgreSQL 18 cannot be read by PostgreSQL 19,
+and the image entrypoint refuses to start when it detects data at the old
+path:
+
+> Error: in 18+, these Docker images are configured to store database data in
+> a format which is compatible with pg_ctlcluster ... Counter to that, there
+> appears to be PostgreSQL data in: /var/lib/postgresql/18/docker
+
+Upgrades between majors require `pg_upgrade` or dump/restore; they never
+happen by just changing the image tag. This stack uses dump/restore because
+the bundled database is small (the `synapse` database only; bridges use
+SQLite).
+
+### Check whether your data directory needs migrating
+
+The old layout places the cluster root directly in `postgres-data/`, the new
+layout nests it per major version:
+
+```bash
+# Old layout: prints a major such as "18" (needs migration)
+sudo cat postgres-data/PG_VERSION
+# New layout: no such file; the cluster lives at postgres-data/<major>/docker
+sudo ls postgres-data
+```
+
+If your `docker-compose.yml` still mounts
+`./postgres-data:/var/lib/postgresql/18/docker`, update it to
+`./postgres-data:/var/lib/postgresql` first (the current compose file already
+does this), then migrate the data as follows.
+
+### Migrate an 18 data directory to 19
+
+All commands run from the project root; prefix `docker compose` with `sudo`
+if you normally use `./setup.sh`. Nothing below overwrites
+`postgres-data/` — it is moved aside as `postgres-data-18` and kept until you
+verify the restore, so every step is reversible.
+
+1. Make sure `.env` pins the new major: `POSTGRES_VERSION=19`.
+
+2. Dump the old cluster. Start a temporary `postgres:18` container on the old
+   data (the stack must be stopped first so nothing writes to it):
+
+   ```bash
+   sudo ./setup.sh down
+
+   docker run --rm -d --name postgres18-tmp \
+     -v ./postgres-data:/var/lib/postgresql/18/docker \
+     postgres:18
+
+   docker exec postgres18-tmp \
+     pg_dumpall -U synapse --no-role-passwords > postgres-18-full.sql
+
+   docker stop postgres18-tmp
+   ```
+
+   `--no-role-passwords` matters: the fresh 19 cluster gets the `synapse`
+   role password from `POSTGRES_PASSWORD` in `.env`, and `homeserver.yaml` is
+   rendered from that same value. Restoring old role passwords could desync
+   the two and lock Synapse out of the database.
+
+3. Move the old data aside and let the 19 image initialize a fresh cluster:
+
+   ```bash
+   sudo mv postgres-data postgres-data-18
+   sudo docker compose up -d postgres
+   ```
+
+   The container initializes a new cluster with
+   `POSTGRES_INITDB_ARGS=--encoding=UTF8 --locale=C` from `docker-compose.yml`,
+   which Synapse requires. Wait for the `postgres` healthcheck to pass
+   (`docker compose ps`).
+
+4. Restore the dump. "Already exists" errors for the `synapse` role and
+   database are benign (the fresh cluster already contains both because
+   `POSTGRES_USER`/`POSTGRES_DB` create them); anything else is a real
+   failure:
+
+   ```bash
+   sudo docker compose exec -T postgres \
+     psql -U synapse -d postgres < postgres-18-full.sql
+   ```
+
+5. Verify before deleting anything:
+
+   ```bash
+   # Row count of a known table
+   sudo docker compose exec postgres psql -U synapse -d synapse -tAc \
+     "select count(*) from users"
+   # Table count: compare with `grep -c "CREATE TABLE" postgres-18-full.sql`
+   sudo docker compose exec postgres psql -U synapse -d synapse -c '\dt'
+   # Collation must be C for Synapse. (SHOW lc_collate no longer exists in
+   # PostgreSQL 15+, so query pg_database instead.)
+   sudo docker compose exec postgres psql -U synapse -d synapse -tAc \
+     "select datcollate, datctype from pg_database where datname='synapse'"
+   ```
+
+   Then start the rest of the stack and confirm Synapse is healthy:
+
+   ```bash
+   sudo ./setup.sh up
+   sudo ./setup.sh ps
+   sudo docker compose logs -f synapse
+   ```
+
+6. Only after verification, remove the old data and the dump:
+
+   ```bash
+   sudo rm -rf postgres-data-18 postgres-18-full.sql
+   ```
+
+   If verification fails, roll back instead: `sudo ./setup.sh down`,
+   `sudo mv postgres-data-18 postgres-data`, set `POSTGRES_VERSION=18` in
+   `.env`, and `sudo ./setup.sh up` — the original cluster is untouched.
+
+
+
+### postgres refuses to start: "Error: in 18+, these Docker images are configured to store database data ..."
+
+PostgreSQL 18+ images keep the cluster in a major-specific subdirectory
+(`/var/lib/postgresql/<major>/docker`) and refuse to start when the mounted
+directory already contains PostgreSQL data from another layout or major.
+This happens when `postgres-data/` was initialized by an older image or the
+old compose mount (`./postgres-data:/var/lib/postgresql/18/docker`) is still
+in place. Follow [PostgreSQL major upgrade (18 to 19)](#postgresql-major-upgrade-18-to-19)
+to dump the old cluster, initialize a fresh one, and restore.
 
 ### A bridge does not start or does not respond
 

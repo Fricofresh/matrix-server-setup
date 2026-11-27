@@ -217,6 +217,13 @@ install_to_opt() {
   [[ "$dest" == "$INSTALL_PARENT_DIR"/* || "$dest" == "$opt_root"/* ]] ||
     fail "Installation path $dest is not under $INSTALL_PARENT_DIR/."
 
+  # A missing .env at the destination means this is a new installation, not an
+  # in-place upgrade. Remember it across the exec re-run below so the guided
+  # setup can offer to create the first Matrix user.
+  if [[ ! -f "$dest/.env" ]]; then
+    export SETUP_FRESH_INSTALL=1
+  fi
+
   info "Installing the Docker Compose files in $dest..."
   install_project_files "$dest"
   success "Installed the stack files in $dest."
@@ -664,6 +671,17 @@ add_bridge_admin() {
 install_stack() {
   require_command docker
   docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required."
+
+  # Fresh-install detection. SETUP_FRESH_INSTALL is set by install_to_opt when
+  # the destination had no .env yet and survives the exec re-run from the
+  # installed directory. Checking $ENV_FILE covers running directly from an
+  # existing /opt directory where install_to_opt is skipped.
+  local fresh_install="false"
+  local answer=""
+  if [[ "${SETUP_FRESH_INSTALL:-}" == "1" || ! -f "$ENV_FILE" ]]; then
+    fresh_install="true"
+  fi
+
   install_to_opt
   init_env
   # `up` runs bootstrap and validate itself, so only check Compose here.
@@ -688,6 +706,17 @@ install_stack() {
     info "Run ./setup.sh bridges for status or ./setup.sh bridge-logs <name> for logs."
     bridge_warn_if_no_admins
   fi
+
+  # Only on a new installation: offer to create the first Matrix user now.
+  # Registration is disabled, so users are normally added with ./setup.sh adduser.
+  if [[ "$fresh_install" == "true" && -t 0 ]]; then
+    answer=""
+    read -r -p "Create a Matrix user now? [y/N]: " answer || true
+    case "$answer" in
+      [yY] | [yY][eE][sS]) add_user ;;
+    esac
+  fi
+
   info "Stack files and .env are in $ROOT_DIR. Run maintenance commands from there, for example: $ROOT_DIR/setup.sh down"
 }
 

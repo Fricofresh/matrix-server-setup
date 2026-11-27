@@ -33,7 +33,11 @@ services:
       # This only applies when PostgreSQL initialises a fresh data directory.
       POSTGRES_INITDB_ARGS: "--encoding=UTF8 --locale=C"
     volumes:
-      - ./postgres-data:/var/lib/postgresql/18/docker
+      # PostgreSQL 18+ images store data in a major-specific subdirectory
+      # (PGDATA=/var/lib/postgresql/<major>/docker). Mount the parent so the
+      # path stays stable across future major upgrades and pg_upgrade --link
+      # works between the version subdirectories.
+      - ./postgres-data:/var/lib/postgresql
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U synapse -d synapse"]
       interval: 10s

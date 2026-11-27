@@ -275,8 +275,9 @@ bridge_warn_if_no_admins() {
   bridge_warn "No bridge admins configured. Run ./setup.sh adduser for a new user, or ./setup.sh add-bridge-admin <user> to promote an existing user."
 }
 
-# Generate appservice tokens for a bridge if they are missing or still have
-# the .env.example placeholder. Values are also exported in the current shell.
+# Generate appservice tokens and the end-to-bridge encryption pickle key for a
+# bridge if they are missing or still have the .env.example placeholder.
+# Values are also exported in the current shell.
 bridge_ensure_tokens() {
   local name="$1"
   local upper
@@ -284,7 +285,7 @@ bridge_ensure_tokens() {
   local current
 
   upper="$(bridge_upper "$name")"
-  for key in "BRIDGE_${upper}_AS_TOKEN" "BRIDGE_${upper}_HS_TOKEN"; do
+  for key in "BRIDGE_${upper}_AS_TOKEN" "BRIDGE_${upper}_HS_TOKEN" "BRIDGE_${upper}_PICKLE_KEY"; do
     current="${!key-}"
     if [[ -z "$current" || "$current" == "change-me" ]]; then
       current="$(bridge_generate_secret)"
@@ -308,6 +309,35 @@ bridge_ensure_doublepuppet_tokens() {
     fi
     printf -v "$key" '%s' "$current"
   done
+}
+
+# Automatic double puppeting lets the bridges join a user's real Matrix
+# account into new portal rooms right away. When it is disabled, new portal
+# rooms show up as normal invites that the user accepts manually.
+bridge_doublepuppet_enabled() {
+  bridge_flag_enabled BRIDGE_DOUBLEPUPPET_ENABLED
+}
+
+# Render the double_puppet section of the bridge config template. The value is
+# fully substituted here so the multi-line block does not depend on the order
+# of the other template placeholders. When automatic double puppeting is
+# disabled, only a comment is rendered.
+bridge_render_doublepuppet_config() {
+  if ! bridge_doublepuppet_enabled; then
+    printf '%s\n' \
+      '# Automatic double puppeting is disabled (BRIDGE_DOUBLEPUPPET_ENABLED=false).' \
+      '# New portal rooms show up as normal invites that you accept manually.'
+    return 0
+  fi
+  local as_token="${BRIDGE_DOUBLEPUPPET_AS_TOKEN-}"
+  [[ -n "$as_token" ]] || bridge_die "Missing the shared double-puppeting appservice token. Run ./setup.sh bootstrap."
+  printf '%s\n' \
+    '# Allow users on this homeserver to use automatic double puppeting. This uses' \
+    '# a separate, non-exclusive appservice registration shared by all bridges, so' \
+    "# the bridge can act as the user's real Matrix account." \
+    'double_puppet:' \
+    '    secrets:' \
+    "        \"${DOMAIN}\": \"as_token:${as_token}\""
 }
 
 bridge_require_telegram_credentials() {
@@ -387,7 +417,7 @@ bridge_generate_bridge() {
   local admin_permissions
   local out_dir
   local template_dir
-  local doublepuppet_as_token="${BRIDGE_DOUBLEPUPPET_AS_TOKEN-}"
+  local doublepuppet_config
 
   upper="$(bridge_upper "$name")"
   as_key="BRIDGE_${upper}_AS_TOKEN"
@@ -407,12 +437,27 @@ bridge_generate_bridge() {
   if [[ -z "$as_token" || -z "$hs_token" ]]; then
     bridge_die "Missing appservice tokens for the $name bridge. Run ./setup.sh bootstrap."
   fi
-  if [[ -z "$doublepuppet_as_token" ]]; then
-    bridge_die "Missing the shared double-puppeting appservice token. Run ./setup.sh bootstrap."
-  fi
+  doublepuppet_config="$(bridge_render_doublepuppet_config)"
 
   mkdir -p "$out_dir"
   chmod 700 "$out_dir"
+
+  local e2be_enabled
+  local pickle_key
+  local pickle_key_name
+
+  if bridge_flag_enabled BRIDGE_E2BE_ENABLED; then
+    e2be_enabled="true"
+  else
+    e2be_enabled="false"
+  fi
+  pickle_key_name="BRIDGE_${upper}_PICKLE_KEY"
+  pickle_key="${!pickle_key_name-}"
+  if [[ -z "$pickle_key" || "$pickle_key" == "change-me" ]]; then
+    pickle_key="$(bridge_generate_secret)"
+    set_env_value "$pickle_key_name" "$pickle_key"
+    printf -v "$pickle_key_name" '%s' "$pickle_key"
+  fi
 
   bridge_render_file \
     "$template_dir/bridge-config.yaml.template" \
@@ -426,7 +471,9 @@ bridge_generate_bridge() {
     "BRIDGE_DISPLAY_NAME=$title" \
     "BRIDGE_COMMAND_PREFIX=$prefix" \
     "BRIDGE_DATABASE_URI=file:/data/mautrix-$name.db?_txlock=immediate" \
-    "BRIDGE_DOUBLEPUPPET_AS_TOKEN=$doublepuppet_as_token" \
+    "BRIDGE_E2BE_ENABLED=$e2be_enabled" \
+    "BRIDGE_E2BE_PICKLE_KEY=$pickle_key" \
+    "BRIDGE_DOUBLEPUPPET_CONFIG=$doublepuppet_config" \
     "BRIDGE_ADMIN_PERMISSIONS=$admin_permissions" \
     "BRIDGE_NETWORK_CONFIG=$network_config"
 
@@ -526,7 +573,9 @@ bridge_update_homeserver() {
       for name in "${names[@]}"; do
         printf '  - /data/bridges/%s-registration.yaml\n' "$name"
       done
-      printf '  - /data/bridges/doublepuppet-registration.yaml\n'
+      if bridge_doublepuppet_enabled; then
+        printf '  - /data/bridges/doublepuppet-registration.yaml\n'
+      fi
     fi
     printf '# END BRIDGES\n'
   } >"$block"
@@ -572,7 +621,7 @@ bridge_configure_all() {
     [[ -n "$name" ]] && enabled+=("$name")
   done < <(bridge_enabled_names)
 
-  if ((${#enabled[@]} > 0)); then
+  if ((${#enabled[@]} > 0)) && bridge_doublepuppet_enabled; then
     # The shared double-puppeting registration must exist before the bridge
     # configs reference its token.
     bridge_ensure_doublepuppet_tokens
