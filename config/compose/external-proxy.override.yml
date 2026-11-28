@@ -13,12 +13,12 @@
 services:
   element:
     ports:
-      - "127.0.0.1:${ELEMENT_PORT:-8081}:80"
+      - "${ELEMENT_PORT:-8081}:80"
 
   ketesa:
     ports:
-      - "127.0.0.1:${KETESA_PORT:-8082}:8080"
+      - "${KETESA_PORT:-8082}:8080"
 
   well-known:
     ports:
-      - "127.0.0.1:${WELLKNOWN_PORT:-8083}:80"
+      - "${WELLKNOWN_PORT:-8083}:80"

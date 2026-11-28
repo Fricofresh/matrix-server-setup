@@ -456,7 +456,17 @@ Automatic double puppeting is controlled by `BRIDGE_DOUBLEPUPPET_ENABLED` (defau
 
 Bridges support end-to-bridge encryption, controlled by `BRIDGE_E2BE_ENABLED` (default `true`). Both encrypted and unencrypted messages work at the same time: the bridge participates in encrypted Matrix rooms (decrypting incoming events and encrypting its own outgoing events), and unencrypted rooms keep working exactly as before. New portal rooms are still created unencrypted; if you enable encryption in a room manually, the bridge follows automatically.
 
-When encryption is enabled, the bridge bot logs in to Synapse as its own device, and `bootstrap` generates a random pickle key per bridge (`BRIDGE_<NAME>_PICKLE_KEY`). The pickle key decrypts the encryption state stored in the bridge database, so never rotate it: if it changes, the bridge can no longer read its stored encryption state and the affected bridge has to rebuild it (for example by deleting `bridges/<name>/mautrix-<name>.db` and logging in again). No experimental Synapse features are required because the bridge uses its own device sync connection.
+When encryption is enabled, the bridge bot logs in to Synapse as its own device, and `bootstrap` generates a random pickle key per bridge (`BRIDGE_<NAME>_PICKLE_KEY`). The pickle key decrypts the encryption state stored in the bridge database, so never rotate it: if it changes, the bridge can no longer read its stored encryption state and the affected bridge has to rebuild it (for example by deleting `bridges/<name>/mautrix-<name>.db` and logging in again).
+
+The bridges use the /sync-less appservice mode, because Synapse 1.141+ no longer lets appservice-logged-in devices call `/sync` (it fails with a 500). Instead, Synapse pushes encryption data — to-device messages (MSC2409) and device list changes (MSC3202) — to the bridges inside their appservice transactions. `bootstrap` therefore adds the following to the managed bridge block in `homeserver.yaml`:
+
+```yaml
+experimental_features:
+    msc3202_transaction_extensions: true
+    msc2409_to_device_messages_enabled: true
+```
+
+and sets `org.matrix.msc3202: true` and `receive_ephemeral: true` in each bridge registration. Do not remove these: encrypted rooms stop working without them.
 
 #### Bridge admins
 

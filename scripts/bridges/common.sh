@@ -576,6 +576,12 @@ bridge_update_homeserver() {
       if bridge_doublepuppet_enabled; then
         printf '  - /data/bridges/doublepuppet-registration.yaml\n'
       fi
+      # Required by the bridges' end-to-bridge encryption in appservice
+      # (/sync-less) mode: to-device messages (MSC2409) and device list
+      # changes (MSC3202) delivered inside appservice transactions.
+      printf 'experimental_features:\n'
+      printf '    msc3202_transaction_extensions: true\n'
+      printf '    msc2409_to_device_messages_enabled: true\n'
     fi
     printf '# END BRIDGES\n'
   } >"$block"

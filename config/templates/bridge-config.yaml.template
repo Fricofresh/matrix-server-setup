@@ -40,13 +40,20 @@ matrix:
 # both encrypted and unencrypted messages: it works in encrypted rooms, and
 # unencrypted rooms keep working as before. default=false leaves new portal
 # rooms unencrypted; you can still enable encryption in a room manually and
-# the bridge will follow. The bridge bot logs in as a device on Synapse, so
-# no experimental Synapse features are needed.
+# the bridge will follow.
+#
+# appservice=true uses the /sync-less mode: Synapse 1.141+ no longer lets
+# appservice-logged-in devices call /sync (it fails with a 500), so the
+# bridge receives encryption data (to-device messages, device lists) through
+# appservice transactions instead. This requires the MSC3202/MSC2409
+# experimental features in Synapse's homeserver.yaml, which bootstrap adds
+# in the managed bridge block, plus `org.matrix.msc3202: true` in the
+# registration file.
 encryption:
     allow: ${BRIDGE_E2BE_ENABLED}
     default: false
     require: false
-    appservice: false
+    appservice: true
     msc4190: false
     self_sign: false
     allow_key_sharing: true

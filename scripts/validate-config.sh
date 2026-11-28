@@ -209,8 +209,16 @@ for bridge_name in "${bridge_enabled[@]}"; do
   esac
   grep -q "^    allow: ${e2be}$" "$config_path" ||
     fail "$bridge_name config does not enable encryption (allow: ${e2be})"
+  grep -q '^    appservice: true$' "$config_path" ||
+    fail "$bridge_name config does not use appservice-mode encryption"
   grep -Fq "regex: ^@${bridge_bot}:${domain_regex}$" "$registration_path" ||
     fail "$bridge_name registration is missing the bridge bot user namespace"
+  grep -q '^org.matrix.msc3202: true$' "$registration_path" ||
+    fail "$bridge_name registration is missing org.matrix.msc3202 (needed for appservice-mode encryption)"
+  grep -q '^    msc3202_transaction_extensions: true$' "$OUT_DIR/homeserver.yaml" ||
+    fail "homeserver.yaml is missing msc3202_transaction_extensions (needed for appservice-mode encryption)"
+  grep -q '^    msc2409_to_device_messages_enabled: true$' "$OUT_DIR/homeserver.yaml" ||
+    fail "homeserver.yaml is missing msc2409_to_device_messages_enabled (needed for appservice-mode encryption)"
   grep -q "^    as_token: \"${!bridge_as_key}\"$" "$config_path" ||
     fail "$bridge_name config has the wrong as_token"
   grep -q "^    hs_token: \"${!bridge_hs_key}\"$" "$config_path" ||
