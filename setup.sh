@@ -292,11 +292,21 @@ collect_install_changes() {
 
 show_change_diff() {
   local dest="$1" entry="$2" status="${entry%% *}" rel="${entry#* }"
-  info "Diff for: $rel"
   case "$status" in
-    M) git -C "$ROOT_DIR" --no-pager diff --no-index -- "$ROOT_DIR/$rel" "$dest/$rel" 2>/dev/null || true ;;
-    +) git -C "$ROOT_DIR" --no-pager diff --no-index -- /dev/null "$ROOT_DIR/$rel" 2>/dev/null || true ;;
-    -) git -C "$ROOT_DIR" --no-pager diff --no-index -- "$dest/$rel" /dev/null 2>/dev/null || true ;;
+    M)
+      # Deployed file first, repository second: the '+' lines are what the
+      # update will apply to the deployed copy.
+      info "Diff for: $rel (deployed -> repository; '+' lines will be copied)"
+      git -C "$ROOT_DIR" --no-pager diff --no-index -- "$dest/$rel" "$ROOT_DIR/$rel" 2>/dev/null || true
+      ;;
+    +)
+      info "Diff for: $rel (new file from the repository)"
+      git -C "$ROOT_DIR" --no-pager diff --no-index -- /dev/null "$ROOT_DIR/$rel" 2>/dev/null || true
+      ;;
+    -)
+      info "Only in the deployed installation (kept, not overwritten): $rel"
+      git -C "$ROOT_DIR" --no-pager diff --no-index -- /dev/null "$dest/$rel" 2>/dev/null || true
+      ;;
   esac
 }
 
