@@ -11,6 +11,14 @@ EXTERNAL_PROXY_SOURCE="$ROOT_DIR/config/compose/external-proxy.override.yml"
 EXTERNAL_PROXY_OVERRIDE="$ROOT_DIR/docker-compose.override.yml"
 INSTALL_PARENT_DIR="/opt"
 DEFAULT_INSTALL_SUBDIR="matrix-server"
+VERSION_FILE_NAME=".installed-version"
+
+# Files and directories that make up an installation. These are the only paths
+# compared and copied when updating an existing installation from this
+# repository; generated runtime state (config/generated, synapse-data, .env,
+# ...) is never touched.
+INSTALL_FILES=(setup.sh README.md docker-compose.yml .env.example)
+INSTALL_DIRS=(compose-files config/templates config/nginx config/compose scripts)
 
 # shellcheck source=scripts/bridges/common.sh
 source "$ROOT_DIR/scripts/bridges/common.sh"
@@ -31,6 +39,7 @@ usage() {
 Usage:
   ./setup.sh                 Run the guided first-time setup
   ./setup.sh install         Run guided setup (installs under /opt/), generate config, validate, and start
+  ./setup.sh sync            Copy repository updates into an existing /opt/ installation (asks first)
   ./setup.sh init            Create .env interactively with random secrets
   ./setup.sh bootstrap       Generate runtime config from .env
   ./setup.sh validate        Validate .env and generated config
@@ -177,15 +186,13 @@ prompt_install_subdir() {
 install_project_files() {
   local dest="$1"
   local item
-  local -a files=(setup.sh README.md docker-compose.yml .env.example)
-  local -a dirs=(compose-files config/templates config/nginx config/compose scripts)
 
   install -d -m 755 "$dest"
-  for item in "${files[@]}"; do
+  for item in "${INSTALL_FILES[@]}"; do
     [[ -f "$ROOT_DIR/$item" ]] || fail "Missing required installer file: $ROOT_DIR/$item"
     cp -a "$ROOT_DIR/$item" "$dest/"
   done
-  for item in "${dirs[@]}"; do
+  for item in "${INSTALL_DIRS[@]}"; do
     [[ -d "$ROOT_DIR/$item" ]] || fail "Missing required installer directory: $ROOT_DIR/$item"
     install -d "$dest/$item"
     cp -a "$ROOT_DIR/$item/." "$dest/$item/"
@@ -196,6 +203,184 @@ install_project_files() {
   if [[ -f "$ENV_FILE" && ! -f "$dest/.env" ]]; then
     install -m 600 "$ENV_FILE" "$dest/.env"
   fi
+}
+
+repo_git() {
+  git -C "$ROOT_DIR" "$@" 2>/dev/null || true
+}
+
+repo_version_label() {
+  local label
+  label="$(repo_git describe --always --dirty)"
+  printf '%s' "${label:-unknown}"
+}
+
+installed_version_file() {
+  printf '%s/%s' "$1" "$VERSION_FILE_NAME"
+}
+
+# Record the source revision of the files copied into an installation so later
+# runs can tell whether the repository moved forward.
+write_installed_version() {
+  local dest="$1" commit dirty
+  commit="$(repo_git rev-parse HEAD)"
+  dirty=0
+  [[ -n "$(repo_git status --porcelain)" ]] && dirty=1
+  {
+    printf '# Written by setup.sh. Identifies the source revision of the installed files.\n'
+    printf 'COMMIT=%s\n' "${commit:-unknown}"
+    printf 'DIRTY=%s\n' "$dirty"
+    printf 'DESCRIBE=%s\n' "$(repo_version_label)"
+    printf 'INSTALLED_AT=%s\n' "$(date -u +%Y-%m-%dT%H:%M:%SZ)"
+  } > "$(installed_version_file "$dest")"
+}
+
+read_installed_version() {
+  local file
+  file="$(installed_version_file "$1")"
+  DEPLOYED_COMMIT="unknown"
+  DEPLOYED_DESCRIBE="unknown"
+  if [[ -f "$file" ]]; then
+    DEPLOYED_COMMIT="$(sed -n 's/^COMMIT=//p' "$file" | tail -n 1)"
+    DEPLOYED_DESCRIBE="$(sed -n 's/^DESCRIBE=//p' "$file" | tail -n 1)"
+    [[ -n "$DEPLOYED_COMMIT" ]] || DEPLOYED_COMMIT="unknown"
+    [[ -n "$DEPLOYED_DESCRIBE" ]] || DEPLOYED_DESCRIBE="unknown"
+  fi
+}
+
+# Classify one repository file against its counterpart in the installation:
+#   M  exists in both, contents differ
+#   +  only in the repository (missing in the installation)
+#   -  only in the installation (kept as is, never overwritten or deleted)
+classify_change() {
+  local dest="$1" rel="$2"
+  if [[ ! -e "$dest/$rel" ]]; then
+    INSTALL_CHANGES+=("+ $rel")
+  elif ! cmp -s "$ROOT_DIR/$rel" "$dest/$rel"; then
+    INSTALL_CHANGES+=("M $rel")
+  fi
+}
+
+# Fill INSTALL_CHANGES with "status path" entries describing the differences
+# between this repository and an existing installation.
+collect_install_changes() {
+  local dest="$1" item path rel
+  INSTALL_CHANGES=()
+
+  for item in "${INSTALL_FILES[@]}"; do
+    [[ -f "$ROOT_DIR/$item" ]] || fail "Missing required installer file: $ROOT_DIR/$item"
+    classify_change "$dest" "$item"
+  done
+  for item in "${INSTALL_DIRS[@]}"; do
+    [[ -d "$ROOT_DIR/$item" ]] || fail "Missing required installer directory: $ROOT_DIR/$item"
+    while IFS= read -r -d '' path; do
+      rel="${path#"$ROOT_DIR/"}"
+      classify_change "$dest" "$rel"
+    done < <(find "$ROOT_DIR/$item" -type f -print0 | sort -z)
+  done
+
+  # Report files that only exist in the installation so a divergent copy is
+  # visible. They are informational only; this script never deletes them.
+  for item in "${INSTALL_DIRS[@]}"; do
+    [[ -d "$dest/$item" ]] || continue
+    while IFS= read -r -d '' path; do
+      rel="${path#"$dest/"}"
+      [[ -e "$ROOT_DIR/$rel" ]] || INSTALL_CHANGES+=("- $rel")
+    done < <(find "$dest/$item" -type f -print0 | sort -z)
+  done
+}
+
+show_change_diff() {
+  local dest="$1" entry="$2" status="${entry%% *}" rel="${entry#* }"
+  info "Diff for: $rel"
+  case "$status" in
+    M) git -C "$ROOT_DIR" --no-pager diff --no-index -- "$ROOT_DIR/$rel" "$dest/$rel" 2>/dev/null || true ;;
+    +) git -C "$ROOT_DIR" --no-pager diff --no-index -- /dev/null "$ROOT_DIR/$rel" 2>/dev/null || true ;;
+    -) git -C "$ROOT_DIR" --no-pager diff --no-index -- "$dest/$rel" /dev/null 2>/dev/null || true ;;
+  esac
+}
+
+print_install_changes() {
+  local entry status rel
+  for entry in "${INSTALL_CHANGES[@]}"; do
+    status="${entry%% *}"
+    rel="${entry#* }"
+    case "$status" in
+      M) printf '  modified       %s\n' "$rel" ;;
+      +) printf '  new            %s\n' "$rel" ;;
+      -) printf '  install-only   %s (kept)\n' "$rel" ;;
+    esac
+  done
+}
+
+# Compare the repository against an existing installation and copy the newer
+# repository files over, but only after listing what changes and, on a
+# terminal, offering a diff for every file. Without differences nothing is
+# copied. Without a terminal nothing is copied either: the differences are
+# listed and the run continues with the deployed files, so an update always
+# requires an explicit confirmation on a terminal.
+sync_project_files() {
+  local dest="$1" answer entry
+  local repo_commit
+
+  # Nothing to compare against yet: this is a fresh installation.
+  if [[ ! -f "$dest/setup.sh" ]]; then
+    install_project_files "$dest"
+    write_installed_version "$dest"
+    success "Installed the stack files in $dest."
+    return 0
+  fi
+
+  collect_install_changes "$dest"
+
+  if (( ${#INSTALL_CHANGES[@]} == 0 )); then
+    info "The installation in $dest is up to date with the repository ($(repo_version_label)). Nothing to copy."
+    # Record the revision for future comparisons if the file is missing.
+    [[ -f "$(installed_version_file "$dest")" ]] || write_installed_version "$dest"
+    return 0
+  fi
+
+  repo_commit="$(repo_git rev-parse HEAD)"
+  read_installed_version "$dest"
+
+  if [[ "$DEPLOYED_COMMIT" != "unknown" && "$DEPLOYED_COMMIT" == "$repo_commit" ]]; then
+    warn "The deployed installation is at the same revision ($DEPLOYED_DESCRIBE), but some files differ (local edits?)."
+  elif [[ "$DEPLOYED_COMMIT" != "unknown" ]] &&
+    git -C "$ROOT_DIR" cat-file -e "${DEPLOYED_COMMIT}^{commit}" 2>/dev/null &&
+    git -C "$ROOT_DIR" merge-base --is-ancestor "$DEPLOYED_COMMIT" HEAD 2>/dev/null; then
+    info "The repository is newer than the deployed installation ($DEPLOYED_DESCRIBE -> $(repo_version_label))."
+  else
+    warn "Cannot tell whether the repository is newer than the deployed installation (no recorded revision). The files below differ."
+  fi
+
+  info "Files that would be copied to $dest:"
+  print_install_changes
+
+  if [[ ! -t 0 ]]; then
+    warn "Stdin is not a terminal; skipping the update. Run ./setup.sh sync on a terminal to review and confirm."
+    return 0
+  fi
+
+  answer=""
+  read -r -p "Show a diff for each changed file first? [y/N]: " answer || true
+  if [[ "$answer" =~ ^[Yy]$ ]]; then
+    for entry in "${INSTALL_CHANGES[@]}"; do
+      show_change_diff "$dest" "$entry"
+      # Pause between files so output stays readable.
+      read -r -p "Press Enter for the next file (Ctrl+C aborts)..." || true
+    done
+  fi
+
+  answer=""
+  read -r -p "Copy these files to $dest? [y/N]: " answer || true
+  if [[ "$answer" =~ ^[Yy]$ ]]; then
+    install_project_files "$dest"
+    write_installed_version "$dest"
+    success "Updated $dest from the repository ($(repo_version_label))."
+  else
+    warn "Keeping the deployed files; continuing with the existing installation in $dest."
+  fi
+  return 0
 }
 
 # The guided install copies the stack into /opt/<subdirectory> and re-runs
@@ -225,11 +410,33 @@ install_to_opt() {
   fi
 
   info "Installing the Docker Compose files in $dest..."
-  install_project_files "$dest"
-  success "Installed the stack files in $dest."
+  # Compare with the existing installation first: nothing is copied when the
+  # repository is not newer, and changes are confirmed interactively.
+  sync_project_files "$dest"
   info "Continuing setup from $dest."
 
   exec "$dest/setup.sh" install
+}
+
+# Copy repository updates into an existing installation without running the
+# guided setup. Useful to refresh /opt/<subdir> on demand.
+sync_install() {
+  local opt_root subdir dest
+
+  opt_root="$(cd "$INSTALL_PARENT_DIR" && pwd -P)"
+  if [[ "$ROOT_DIR" == "$INSTALL_PARENT_DIR"/* || "$ROOT_DIR" == "$opt_root"/* ]]; then
+    info "Running from the installation directory; there is nothing to sync."
+    return 0
+  fi
+  [[ -d "$INSTALL_PARENT_DIR" ]] || fail "$INSTALL_PARENT_DIR does not exist. Run ./setup.sh install first."
+
+  subdir="$(prompt_install_subdir "$DEFAULT_INSTALL_SUBDIR")"
+  dest="$INSTALL_PARENT_DIR/$subdir"
+  [[ -d "$dest" ]] || fail "No installation found in $dest. Run ./setup.sh install first."
+  dest="$(cd "$dest" && pwd -P)"
+  [[ -f "$dest/setup.sh" ]] || fail "No existing installation found in $dest. Run ./setup.sh install first."
+
+  sync_project_files "$dest"
 }
 
 init_env() {
@@ -724,6 +931,7 @@ cmd="${1:-install}"
 case "$cmd" in
   init) init_env ;;
   install) install_stack ;;
+  sync) sync_install ;;
   bootstrap) bootstrap ;;
   validate) validate ;;
   check) check ;;
