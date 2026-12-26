@@ -4,6 +4,8 @@ A self-hosted Matrix stack deployed with Docker and `docker compose`: Synapse, P
 
 NPM requires an external MySQL/MariaDB database (no database container is bundled). It is disabled by default so you can use an existing reverse proxy instead.
 
+> **Notice:** This repository was almost completly created with AI. Not every script and configuration file is has been reviewed, so use with your own risk.
+
 ## Documentation
 
 For complete documentation, please see the [Wiki](https://github.com/Fricofresh/matrix-server-setup/wiki).
