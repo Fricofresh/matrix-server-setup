@@ -22,7 +22,7 @@ if ! bridge_flag_enabled NPM_ENABLED && [[ ! -f "$ROOT_DIR/docker-compose.overri
   exit 1
 fi
 
-echo "Checking Docker Compose configuration..."
+echo "Checking Compose configuration..."
 bridge_compose config -q
 
 # Compose resolves relative paths inside included files against the included

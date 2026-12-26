@@ -1,7 +1,7 @@
 # Source for docker-compose.override.yml.
 #
 # setup.sh copies this file to the project root when NPM_ENABLED is not true.
-# Docker Compose automatically loads docker-compose.override.yml, so plain
+# Compose automatically loads docker-compose.override.yml, so plain
 # `docker compose up` publishes these localhost-only ports:
 #
 #   DOMAIN        -> 127.0.0.1:${WELLKNOWN_PORT:-8083}

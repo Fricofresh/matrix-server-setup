@@ -128,7 +128,7 @@ bridge_enabled_names() {
 
 # Update a key in .env using the same single-quoted representation as
 # scripts/ensure-env.sh. Single quotes are understood by both `source` and the
-# Docker Compose .env parser. This is also used by setup.sh when it copies
+# Compose .env parser. This is also used by setup.sh when it copies
 # .env.example to .env.
 set_env_value() {
   local key="$1"

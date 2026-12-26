@@ -43,7 +43,7 @@ Usage:
   ./setup.sh init            Create .env interactively with random secrets
   ./setup.sh bootstrap       Generate runtime config from .env
   ./setup.sh validate        Validate .env and generated config
-  ./setup.sh check           Validate Docker Compose configuration
+  ./setup.sh check           Validate Compose configuration
   ./setup.sh up              Generate config, validate, then start the stack
   ./setup.sh down            Stop the stack
   ./setup.sh logs            Tail service logs
@@ -419,7 +419,7 @@ install_to_opt() {
     export SETUP_FRESH_INSTALL=1
   fi
 
-  info "Installing the Docker Compose files in $dest..."
+  info "Installing the Compose files in $dest..."
   # Compare with the existing installation first: nothing is copied when the
   # repository is not newer, and changes are confirmed interactively.
   sync_project_files "$dest"
@@ -620,7 +620,7 @@ npm_enabled() {
   esac
 }
 
-# Docker Compose automatically loads docker-compose.override.yml. Keep that
+# The docker compose command automatically loads docker-compose.override.yml. Keep that
 # file in sync with NPM_ENABLED so plain `docker compose up` works:
 # present when NPM is disabled, absent when NPM is enabled.
 sync_external_proxy_override() {
@@ -887,7 +887,9 @@ add_bridge_admin() {
 
 install_stack() {
   require_command docker
-  docker compose version >/dev/null 2>&1 || fail "Docker Compose v2 is required."
+  if ! docker compose version >/dev/null 2>&1; then
+    fail "The docker compose command (v2) is required."
+  fi
 
   # Fresh-install detection. SETUP_FRESH_INSTALL is set by install_to_opt when
   # the destination had no .env yet and survives the exec re-run from the
@@ -910,7 +912,7 @@ install_stack() {
     warn "Next: create NPM proxy hosts for matrix, web, and admin subdomains, then request Let's Encrypt certificates."
   else
     success "Services started. NPM is disabled; use your existing reverse proxy."
-    info "See the README section 'Using an external reverse proxy' for the hostnames and internal ports."
+    info "See docs/EXTERNAL_REVERSE_PROXY.md in the repository (or the project wiki) for the hostnames and internal ports."
   fi
 
   local enabled_bridges domain
